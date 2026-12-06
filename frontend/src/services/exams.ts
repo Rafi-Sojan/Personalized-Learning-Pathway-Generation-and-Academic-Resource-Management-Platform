@@ -30,17 +30,19 @@ export const getExamRankings = (courseId: string) => api<HistoricalRanking[]>(`/
 export const getExamFrequency = (courseId: string, filters: ExamFilters) =>
   api<HistoricalFrequency>(`/exams/frequency?${examQuery(courseId, filters)}`)
 /** Import paper text and metadata for server-side question parsing. */
-export const importExamQuestions = (payload: { course_id: string; source: string; exam_year: number; text: string }) => api<HistoricalQuestion[]>('/exams/import', { method: 'POST', body: JSON.stringify(payload) })
+export const importExamQuestions = (payload: { course_id: string; source: string; exam_year?: number | null; text: string }) => api<HistoricalQuestion[]>('/exams/import', { method: 'POST', body: JSON.stringify(payload) })
 
 /** Upload a PDF paper for server-side text extraction, parsing, and topic association. */
-export const importExamPaperPdf = (courseId: string, source: string, examYear: number, file: File, assessmentType: string, questionFormat: string, partAIsQuiz: boolean) => {
+export const importExamPaperPdf = (courseId: string, source: string, examYear: number | null, file: File, assessmentType: string, questionFormat: string, partAIsQuiz: boolean, firstQuestion?: SourceQuestionInput, printedCourseCode?: string) => {
   const body = new FormData()
   body.append('source', source)
-  body.append('exam_year', String(examYear))
+  if (examYear !== null) body.append('exam_year', String(examYear))
   body.append('file', file)
   body.append('assessment_type', assessmentType)
   body.append('question_format', questionFormat)
   body.append('part_a_is_quiz', String(partAIsQuiz))
+  if (firstQuestion) body.append('first_question', JSON.stringify(firstQuestion))
+  if (firstQuestion && printedCourseCode) body.append('printed_course_code', printedCourseCode)
   return api<HistoricalQuestion[]>(`/exams/import-pdf?course_id=${encodeURIComponent(courseId)}`, { method: 'POST', body })
 }
 
@@ -52,7 +54,7 @@ export type QuestionReviewOptions = {
   corrections?: Partial<Pick<HistoricalQuestion, 'prompt' | 'paper_part' | 'question_kind' | 'question_number' | 'subpart' | 'marks' | 'source_page' | 'difficulty'>>
 }
 
-export type HistoricalPaper = { id: string; title: string; source: string; exam_year: number }
+export type HistoricalPaper = { id: string; title: string; source: string; exam_year: number | null }
 export type SourceQuestionInput = Pick<HistoricalQuestion, 'prompt' | 'paper_part' | 'question_kind' | 'subpart' | 'marks' | 'assessment_type'> & {
   question_number: string
   source_page: number

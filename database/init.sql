@@ -145,7 +145,7 @@ CREATE TABLE IF NOT EXISTS historical_exam_questions (
   source_document TEXT NOT NULL DEFAULT '',
   source_resource_id TEXT REFERENCES academic_resources(id),
   import_identity TEXT,
-  exam_year INTEGER NOT NULL,
+  exam_year INTEGER,
   prompt TEXT NOT NULL,
   concept_id TEXT REFERENCES concepts(id),
   topic_label TEXT NOT NULL DEFAULT 'general',

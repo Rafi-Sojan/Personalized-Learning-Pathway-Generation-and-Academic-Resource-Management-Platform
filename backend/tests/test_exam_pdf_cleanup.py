@@ -1,13 +1,15 @@
 """Historical-paper object-storage cleanup regression coverage."""
 
+from dataclasses import replace
 from io import BytesIO
+import json
 from pathlib import Path
 from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
 from fastapi.testclient import TestClient
-from pypdf import PdfReader, PdfWriter
+from pypdf import PageObject, PdfReader, PdfWriter
 from sqlalchemy import func, select
 
 from app.api.v1 import exams
@@ -15,10 +17,245 @@ from app.core.config import settings
 from app.db.session import SessionLocal
 from app.main import app
 from app.models import Resource
+from ml.preprocessing.exam_table_ocr import ExamTableTextLimit
+from ml.preprocessing.question_parser import ParsedQuestion
 from scripts.smoke_stack import check_syllabus, fixture_pdf, register_learner
 
 
 client = TestClient(app)
+
+
+def test_transcribed_first_question_retains_the_pdf_and_supports_later_rows() -> None:
+    """Allow a learner to start review on a PDF that needs manual transcription."""
+    headers = register_learner(client)
+    course = client.post("/api/v1/courses", headers=headers, json={"code": "MANUAL1", "title": "Manual paper"})
+    assert course.status_code == 201
+    params = {"course_id": course.json()["id"]}
+    data = {"prompt": "Explain programmable logic devices.", "source_page": 1, "question_number": "1",
+            "paper_part": "B", "subpart": "a", "marks": 4, "question_kind": "main", "assessment_type": "test"}
+    paper = fixture_pdf("Course code: MANUAL1")
+    form = {"source": "Past CIE", "exam_year": 2025, "assessment_type": "test"}
+
+    def upload(first_question: dict):
+        """Upload the same PDF with corrected or invalid draft page metadata."""
+        return client.post("/api/v1/exams/import-pdf", headers=headers, params=params,
+                           files={"file": ("cie.pdf", paper, "application/pdf")},
+                           data={**form, "first_question": json.dumps(first_question)})
+
+    assert upload({**data, "source_page": 2}).status_code == 422
+    assert client.get("/api/v1/exams/papers", headers=headers, params=params).json() == []
+    response = upload(data)
+    assert response.status_code == 201, response.text
+    first, = response.json()
+    assert first["review_status"] == "pending_review"
+    assert first["question_number"] == "1" and first["subpart"] == "a" and first["marks"] == 4
+    source = first["source_resource_id"]
+    assert client.get(f"/api/v1/exams/papers/{source}", headers=headers).content == paper
+    additional = client.post(f"/api/v1/exams/papers/{source}/questions", headers=headers,
+                             json={**data, "prompt": "Compare programmable logic architectures.", "subpart": "b"})
+    assert additional.status_code == 201, additional.text
+    assert client.get("/api/v1/exams/frequency", headers=headers, params=params).json()["question_count"] == 0
+    assert upload(data).status_code == 409
+
+
+def test_manual_course_code_confirmation_is_limited_to_hidden_scan_text(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keep visible code mismatches out of intake and require an explicit scan correction."""
+    headers = register_learner(client)
+    course = client.post("/api/v1/courses", headers=headers, json={"code": "AI374TFB", "title": "Explainability"})
+    assert course.status_code == 201
+    params = {"course_id": course.json()["id"]}
+    paper = fixture_pdf("Course code: AL374TFB", "Part A", "1. Explain local attribution.")
+    form = {"source": "CIE II", "exam_year": 2025, "assessment_type": "test"}
+    draft = json.dumps({"prompt": "Explain local attribution.", "source_page": 1, "question_number": "1",
+                        "question_kind": "main", "assessment_type": "test"})
+
+    def upload(fields: dict[str, str]):
+        """Submit the same source under automatic or manual course validation."""
+        return client.post("/api/v1/exams/import-pdf", headers=headers, params=params,
+                           files={"file": ("source.pdf", paper, "application/pdf")}, data={**form, **fields})
+
+    assert upload({"first_question": draft, "printed_course_code": "AI374TFB"}).status_code == 422
+    monkeypatch.setattr(exams, "has_hidden_scan_text", lambda _: True)
+    assert upload({"first_question": draft}).status_code == 422
+    assert upload({"printed_course_code": "AI374TFB"}).status_code == 422
+    assert upload({"first_question": draft, "printed_course_code": "AL374TFB"}).status_code == 422
+    response = upload({"first_question": draft, "printed_course_code": "AI374TFB"})
+    assert response.status_code == 201, response.text
+    assert response.json()[0]["review_status"] == "pending_review"
+
+
+def test_undated_questions_count_in_totals_without_creating_a_year_bucket() -> None:
+    """Retain an undated paper and keep it outside explicit year filters and recency."""
+    headers = register_learner(client)
+    course = client.post("/api/v1/courses", headers=headers, json={"code": "DATE1", "title": "Mixed exam years"})
+    assert course.status_code == 201
+    course_id = course.json()["id"]
+    params = {"course_id": course_id}
+    concept_id = check_syllabus(client, headers, course_id, timeout=5)
+    question = "1. Explain binary search trees. (5 marks)"
+    for name, fields in (("CIE I", {}), ("CIE II", {"exam_year": "2025"})):
+        paper = fixture_pdf(f"{name} Question Paper", "PART B", question)
+        response = client.post("/api/v1/exams/import-pdf", headers=headers, params=params,
+                               data={"source": name, "assessment_type": "test", **fields},
+                               files={"file": (f"{name}.pdf", paper, "application/pdf")})
+        assert response.status_code == 201, response.text
+        row, = response.json()
+        assert row["exam_year"] == (2025 if fields else None)
+        review = client.post(f"/api/v1/exams/questions/{row['id']}/review", headers=headers,
+                             params={"status": "verified", "concept_id": concept_id})
+        assert review.status_code == 200, review.text
+        if not fields:
+            first = client.get("/api/v1/exams/frequency", headers=headers, params=params).json()["topics"][0]
+            assert first["last_seen"] is None and first["year_counts"] == [] and first["undated_count"] == 1
+
+    papers = client.get("/api/v1/exams/papers", headers=headers, params=params).json()
+    assert [paper["exam_year"] for paper in papers] == [2025, None]
+    report = client.get("/api/v1/exams/frequency", headers=headers, params=params).json()
+    topic, = report["topics"]
+    assert topic["last_seen"] == 2025
+    assert topic["year_counts"] == [{"year": 2025, "count": 1}]
+    repeat, = report["repeated_questions"]
+    assert repeat["question_count"] == 2 and repeat["undated_count"] == 1
+    assert [item["year"] for item in repeat["supporting_questions"]] == [2025, None]
+    filtered = client.get("/api/v1/exams/frequency", headers=headers, params={**params, "year_from": 1900}).json()
+    assert filtered["question_count"] == 1 and filtered["repeated_questions"] == []
+
+
+def test_unnumbered_ocr_option_needs_source_correction_before_verification(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keep an OCR alternative with a missing major label pending through a remap."""
+    headers = register_learner(client)
+    course = client.post("/api/v1/courses", headers=headers, json={"code": "OPTION1", "title": "Printed alternatives"})
+    assert course.status_code == 201
+    params = {"course_id": course.json()["id"]}
+    monkeypatch.setattr(exams, "settings", replace(settings, ocr_enabled=True))
+    monkeypatch.setattr(exams, "run_pdf_ocr_pages", lambda *_: {
+        1: "PART B\n3a Explain the initial method. (5 marks)\nOR\nDesign an alternate method. (5 marks)",
+    })
+    paper = fixture_pdf("RVCE")
+    response = client.post("/api/v1/exams/import-pdf", headers=headers, params=params,
+                           data={"source": "Question paper", "assessment_type": "see"},
+                           files={"file": ("paper.pdf", paper, "application/pdf")})
+    assert response.status_code == 201, response.text
+    alternative = next(row for row in response.json() if row["question_number"] is None)
+    review = f"/api/v1/exams/questions/{alternative['id']}/review"
+    cleared = client.post(review, headers=headers, params={"status": "pending_review", "clear_concept": True})
+    assert cleared.json()["mapping_metadata"]["source_extraction_partial"]
+    assert client.post(review, headers=headers, params={"status": "verified"}).status_code == 422
+    corrected = client.post(review, headers=headers, params={"status": "verified"}, json={"question_number": "4"})
+    assert corrected.status_code == 200, corrected.text
+    assert corrected.json()["question_number"] == "4"
+
+
+def test_duplicate_scan_cannot_be_verified_from_another_packet(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Count a checked location on one physical scan once across retained source PDFs."""
+    headers = register_learner(client)
+    course = client.post("/api/v1/courses", headers=headers, json={"code": "SCAN1", "title": "Repeated scan"})
+    assert course.status_code == 201
+    params = {"course_id": course.json()["id"]}
+    monkeypatch.setattr(exams, "_retained_scan_identity", lambda *_: "same scan")
+    row = {"prompt": "Explain the first method.", "question_number": "4", "subpart": "a", "paper_part": "B",
+           "question_kind": "main", "assessment_type": "see"}
+    candidates = []
+    for page, paper in ((1, fixture_pdf("Source page")), (2, fixture_pdf("Secondary export", "Packet page"))):
+        if page == 2:
+            writer = PdfWriter(clone_from=PdfReader(BytesIO(paper)))
+            writer.add_blank_page(width=612, height=792)
+            output = BytesIO()
+            writer.write(output)
+            paper = output.getvalue()
+        response = client.post(
+            "/api/v1/exams/import-pdf", headers=headers, params=params, files={"file": ("source.pdf", paper, "application/pdf")},
+            data={"source": f"Copy {page}", "assessment_type": "see", "first_question": json.dumps({**row, "source_page": page})},
+        )
+        assert response.status_code == 201, response.text
+        candidates.append(response.json()[0])
+    reviews = [
+        client.post(f"/api/v1/exams/questions/{item['id']}/review", headers=headers, params={"status": "verified"})
+        for item in candidates
+    ]
+    assert [review.status_code for review in reviews] == [200, 409]
+    assert client.get("/api/v1/exams/frequency", headers=headers, params=params).json()["question_count"] == 1
+
+
+def test_printed_location_conflict_is_flagged_and_correctable() -> None:
+    """Keep both candidates for review while preventing duplicate verified evidence."""
+    headers = register_learner(client)
+    course = client.post("/api/v1/courses", headers=headers, json={"code": "LABEL1", "title": "Label review"})
+    assert course.status_code == 201
+    scope = {"course_id": course.json()["id"]}
+    paper = fixture_pdf("CIE I Question Paper", "PART B", "1. Explain the first structure.", "1. Describe the next structure.")
+    response = client.post("/api/v1/exams/import-pdf", headers=headers, params=scope,
+                           files={"file": ("paper.pdf", paper, "application/pdf")},
+                           data={"source": "CIE I", "exam_year": 2025, "assessment_type": "test"})
+    assert response.status_code == 201, response.text
+    first, second = response.json()
+    assert all(row["mapping_metadata"]["source_identity_conflict"] is True for row in (first, second))
+    params = {"status": "verified"}
+    assert client.post(f"/api/v1/exams/questions/{first['id']}/review", headers=headers, params=params).status_code == 200
+    review = f"/api/v1/exams/questions/{second['id']}/review"
+    assert client.post(review, headers=headers, params=params).status_code == 409
+    corrected = client.post(review, headers=headers, params=params, json={"question_number": "2"})
+    assert corrected.status_code == 200, corrected.text
+    assert corrected.json()["question_number"] == "2"
+
+
+def test_photographed_table_rejects_partial_rows_and_retains_recovered_questions(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Use positioned table recovery before persisting an unreliable photographed paper."""
+    headers = register_learner(client)
+    course = client.post("/api/v1/courses", headers=headers, json={"code": "PHOTO1", "title": "Photographed paper"})
+    assert course.status_code == 201
+    params = {"course_id": course.json()["id"]}
+    paper = fixture_pdf("CIE 1", "SL Questions M BT CO", "PART A", "Question label detached", "PART B",
+                        "2. Explain demand forecasting. (10 marks)", "2. Explain the next model. (10 marks)")
+    monkeypatch.setattr(PageObject, "images", property(lambda _page: [object()]))
+    monkeypatch.setattr(exams, "settings", replace(settings, ocr_enabled=False))
+
+    def upload():
+        """Submit the same original paper while changing OCR availability."""
+        return client.post("/api/v1/exams/import-pdf", headers=headers, params=params,
+                           files={"file": ("cie.pdf", paper, "application/pdf")},
+                           data={"source": "CIE 1", "exam_year": 2025, "assessment_type": "unknown", "part_a_is_quiz": "true"})
+
+    before = set(Path(settings.upload_dir).glob("exam-*.pdf"))
+    unavailable = upload()
+    assert unavailable.status_code == 422
+    assert "Enable OCR or upload a clearer PDF" in unavailable.json()["detail"]
+
+    def over_budget(*_args, **_kwargs):
+        """Simulate character overflow while recognizing the cropped cells."""
+        raise ExamTableTextLimit
+
+    monkeypatch.setattr(exams, "settings", replace(settings, ocr_enabled=True))
+    monkeypatch.setattr(exams, "recover_exam_table", over_budget)
+    assert upload().status_code == 413
+    monkeypatch.setattr(exams, "recover_exam_table", lambda *_args, **_kwargs: [])
+    assert upload().status_code == 422
+    assert client.get("/api/v1/exams/papers", headers=headers, params=params).json() == []
+    assert client.get("/api/v1/exams/questions", headers=headers, params=params).json() == []
+    assert set(Path(settings.upload_dir).glob("exam-*.pdf")) == before
+
+    def recover(data: bytes, *, part_a_is_quiz: bool, max_chars: int) -> list[ParsedQuestion]:
+        """Return distinct question cells while keeping one inferred label reviewable."""
+        assert data == paper and part_a_is_quiz and max_chars == settings.max_extracted_text_chars
+        return [
+            ParsedQuestion(prompt="List management functions.", paper_part="A", question_kind="quiz", question_number="1",
+                           marks=2, source_page=1, assessment_type="test", source_label_inferred=True),
+            ParsedQuestion(prompt="Explain demand forecasting.", paper_part="B", question_kind="main", question_number="2",
+                           marks=10, source_page=1, assessment_type="test"),
+        ]
+
+    monkeypatch.setattr(exams, "recover_exam_table", recover)
+    response = upload()
+    assert response.status_code == 201, response.text
+    quiz, main = response.json()
+    assert [(row["paper_part"], row["question_kind"], row["marks"]) for row in (quiz, main)] == [("A", "quiz", 2), ("B", "main", 10)]
+    assert all(row["assessment_type"] == "test" and row["source_page"] == 1 and row["review_status"] == "pending_review"
+               for row in (quiz, main))
+    assert quiz["mapping_metadata"]["source_label_inferred"] is True
+    assert "source_label_inferred" not in main["mapping_metadata"]
+    assert client.get(f"/api/v1/exams/papers/{quiz['source_resource_id']}", headers=headers).content == paper
+    assert client.get("/api/v1/exams/frequency", headers=headers, params=params).json()["question_count"] == 0
+    assert upload().status_code == 409
 
 
 @pytest.mark.parametrize("legacy_source", [False, True])

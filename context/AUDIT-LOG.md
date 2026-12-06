@@ -1,6 +1,6 @@
 # Project Audit Log
 
-**Handoff reference · Version 1.0 · 2026-12-06**
+**Handoff reference · Version 1.1 · 2026-12-07**
 
 This log records material project findings, observed checks, and unresolved decisions for maintainers. The linked records hold the supporting evidence and approval history.
 
@@ -13,6 +13,8 @@ This log records material project findings, observed checks, and unresolved deci
 | 2026-12-06 | Dependencies and images | Updated React Router, Nginx, and OS packages. Python and npm reported zero advisories. All three rebuilt images cleared the gate for HIGH and CRITICAL findings with available fixes. The OCR image retained `CVE-2026-6653` for `libxml2`, rated CRITICAL by Trivy. | Record candidate scans, full reports, SBOMs, and the security owner's risk disposition. [Security audit](../docs/security-audit.md#2026-12-06-local-verification) |
 | 2026-12-06 | RVCE archive pilot | Metadata-only copies were rejected. Unit, CIE/SEE, year, and source-page evidence passed local checks. Separate repeat and topic views used the same filters. The MA211TC packet matched 63 identities and 29 marks, and the five-topic shortlist hit 27 of 35 rankable rows. | Review remaining omissions and existing duplicate records, then compare matchers on authorized held-out papers. [Evaluation record](../docs/evaluation.md#62-ma211tc-archive-pilot) |
 | 2026-12-06 | Pilot follow-up | MA211TC matched 32 printed marks with zero wrong values. Read-only audit found zero duplicate groups across one local PDF. The local MiniLM reranker reached 20 of 35 correct first choices on the lexical shortlist. The lexical baseline reached 23 of 35. | The learner matcher stays on v4. The mark review queue and an independently reviewed corpus remain open for broader acceptance. [Evaluation record](../docs/evaluation.md#63-mark-recovery-and-offline-matcher-comparison) |
+| 2026-12-07 | RVCE source review | The 561-PDF replay reduced repeated printed locations from 245 to 179. Source review produced 180 pending rows across 15 PDFs, including the visually corrected `AI374TFB` scan. Seven answer-only sources yielded zero candidates. | Per-location and per-source review exports are available locally. Source ambiguity, missing metadata, and independent academic verification remain open. [Evaluation record](../docs/evaluation.md#68-source-review-and-layout-reconciliation) |
+| 2026-12-07 | OCR, dates, and shared scans | Reviewed 45 empty OCR pages. Replayed all 561 PDFs with 174 flagged locations and 630 OCR pages yielding text. Saved 194 pending rows across 16 originals, including undated papers. The shared `CS344AI` scan counted once in the isolated API. | The remaining location conflicts and academic mapping acceptance stay open. Migration `0017_nullable_exam_year` was checked on disposable databases. [Evaluation record](../docs/evaluation.md#69-photographed-pages-and-undated-papers) |
 
 ## Adding entries
 

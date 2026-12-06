@@ -1,9 +1,9 @@
 # API Specification
 
 **Document ID:** ILR-API-001
-**Version:** 3.9
+**Version:** 3.13
 **Status:** Implementation-complete development baseline
-**Last reviewed:** 2026-12-06
+**Last reviewed:** 2026-12-07
 
 ## 1. Contract conventions
 
@@ -55,7 +55,7 @@ Successful responses use the route-specific JSON schema. Validation and authoriz
 | POST | `/exams/questions` | Instructor/admin | Create one historical exam question record |
 | POST | `/exams/import` | Yes, owned course | Import numbered text with structural section/assessment detection, course-code validation, and versioned reviewable matcher evidence |
 | POST | `/concepts/{id}/prerequisites/{id}/review?status=...` | Yes | Review an explicit syllabus prerequisite suggestion with cycle validation |
-| POST | `/exams/import-pdf?course_id={id}` | Yes, multipart, owned course | Retain the source PDF and return pending-review questions. Bounded positional extraction can recover detached table labels. When OCR is enabled, low-text pages in a mixed packet are recognized and parsed with their original PDF page numbers. The route excludes identified solution pages, checks printed course codes, returns `413` for combined extraction overflow, and returns `503` if the required OCR runtime fails. |
+| POST | `/exams/import-pdf?course_id={id}` | Yes, multipart, owned course | Retain the source PDF and return pending-review questions with their original page numbers. OCR can recover anchored rows from photographed tables and short scans. Optional `first_question` accepts the JSON body of `HistoricalExamSourceQuestionCreate` as a multipart field for manual entry and validates the physical page. With manual entry, optional `printed_course_code` confirms a visually checked code matching the selected subject when the scan's invisible text layer reports a different code. Reconstructed labels, partial table extraction, and repeated printed locations carry the optional `source_label_inferred`, `source_extraction_partial`, and `source_identity_conflict` flags in `mapping_metadata`. The route returns `413` for size or extraction overflow, `503` when required OCR fails, and `422` for incorrect course metadata, unreliable rows, or invalid transcriptions. |
 | GET | `/exams/papers?course_id={id}` | Yes, owned course | List retained PDF IDs, filenames, paper names, and exam years for the course |
 | GET | `/exams/papers/{resource_id}` | Yes, owned course | View a retained source paper PDF |
 | POST | `/exams/papers/{resource_id}/questions` | Yes, owned course | Transcribe a missing printed row on an existing source page and return it as pending review |
@@ -124,6 +124,10 @@ Historical-paper PDFs are retained as private `historical_exam_pdf` resources. T
 The PDF import route returns `409` for a duplicate original or an identical PDF page fingerprint within the course. The question review route accepts `concept_id=<verified-current-syllabus-concept>` or `clear_concept=true`. A manual assignment records confidence `1.0` and `human-review` metadata.
 
 The retained-paper list returns `id`, `title`, `source`, and `exam_year`. The source-question request requires `prompt`, one-based integer `source_page`, `question_number`, `question_kind`, and `assessment_type`. It accepts optional `paper_part`, `subpart`, and `marks`. The API inherits the subject, paper name, and year from the existing import. It returns `404` for an inaccessible paper, `422` for an invalid row or unreadable or out-of-range PDF page, and `409` when the same page, Part, number, and subpart already exist in that paper. The response is `201` with `review_status: "pending_review"`. Verification also checks for a conflicting verified location in the same retained paper.
+
+`exam_year` is optional on question creation and imports. Omit the multipart field for an undated PDF. Question and paper responses represent an unknown year as `null`. Frequency topics and repeated wording include `undated_count`. Dated occurrences contribute to `year_counts`, and topics without dated evidence return `last_seen: null`. A request with either year bound selects dated occurrences within that bound.
+
+Verification returns HTTP `409` when a question uses the same printed location on an exact page scan already verified in a different PDF for the same subject. This check also applies to a legacy verified row if its original scan is retained. A partial OCR alternative without a question number returns HTTP `422` until the reviewer supplies the printed number.
 
 If a PDF import fails or contains only duplicate questions, the newly written object and uncommitted resource row are removed. Account exports include source-backed syllabus records, historical questions and their matcher evidence, study-plan algorithm versions, plan items/revisions, mappings, and audit events. Account deletion removes those records in foreign-key-safe order, anonymizes any surviving review references to the deleted user, invalidates user caches, and then removes owned private objects.
 

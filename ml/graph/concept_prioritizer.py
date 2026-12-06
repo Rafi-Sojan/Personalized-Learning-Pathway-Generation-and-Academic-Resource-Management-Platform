@@ -12,7 +12,7 @@ ROADMAP_ALGORITHM_VERSION = "rvce-evidence-priority-v2"
 
 @dataclass(frozen=True)
 class QuestionEvidence:
-    """Represent one reviewed historical question used by roadmap ranking."""
+    """Represent one dated, reviewed historical question used by roadmap ranking."""
 
     year: int
     marks: float | None = None
@@ -123,7 +123,7 @@ def prioritize_with_dependencies(
         evidence_reason = (
             f"{len(concept.evidence)} verified historical questions"
             if concept.evidence
-            else "no verified historical evidence"
+            else "no dated verified historical evidence"
         )
         features[concept_id] = PriorityDecision(
             concept_id=concept_id,

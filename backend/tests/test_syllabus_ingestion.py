@@ -22,6 +22,25 @@ def test_syllabus_topic_extraction_retains_unit_and_page() -> None:
     assert topics[0].source_page == 7
 
 
+def test_course_sections_beginning_on_the_same_page_preserve_provenance() -> None:
+    """Keep the page reference when a second course starts on a shared PDF page."""
+    text = "\n".join([
+        "[[PAGE 11]]", "Course code: CS241AT", "Unit I: Discrete Mathematics",
+        "Course code: CS344AI", "Unit I: Embedded Systems", "[[PAGE 12]]", "Unit II: Serial Communication",
+    ])
+    scoped = select_syllabus_course_section(text, "CS344AI")
+    assert scoped == "[[PAGE 11]]\nCourse code: CS344AI\nUnit I: Embedded Systems\n[[PAGE 12]]\nUnit II: Serial Communication"
+    assert {topic.source_page for topic in extract_syllabus_topics(scoped)} == {11, 12}
+
+
+def test_year_prefixed_course_code_keeps_the_printed_stream_suffix() -> None:
+    """Keep first-year variants distinct when an older code ends with a stream letter."""
+    text = "[[PAGE 7]]\nCourse code: 22MA11C\nUnit I: Linear Algebra"
+    assert extract_declared_course_codes(text) == {"22MA11C"}
+    assert select_syllabus_course_section(text, "22MA11C") == text
+    assert select_syllabus_course_section(text, "22MA11B") == ""
+
+
 def test_syllabus_map_rejects_overflow_before_creating_partial_records() -> None:
     """Surface the topic limit before later units can disappear from a persisted map."""
     with TestClient(app) as client:

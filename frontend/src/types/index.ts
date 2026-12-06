@@ -97,12 +97,12 @@ export type Resource = {
 
 export type User = { id: string; email: string; name: string; role: string }
 export type MappingCandidate = { concept_id: string; name?: string; score?: number; matched_terms?: string[]; evidence?: string[] }
-export type MappingMetadata = { status?: string; model_version?: string; margin?: number | null; explanation?: string; candidates?: MappingCandidate[] }
-export type HistoricalQuestion = { id: string; course_id: string; source: string; source_document: string; source_resource_id: string | null; exam_year: number; prompt: string; concept_id: string | null; topic_label: string; difficulty: number | null; paper_part: string | null; question_kind: 'quiz' | 'main'; question_number: string | null; subpart: string | null; marks: number | null; source_page: number | null; assessment_type: string; question_format: string; mapping_confidence: number | null; mapping_metadata: MappingMetadata; review_status: string }
+export type MappingMetadata = { status?: string; model_version?: string; margin?: number | null; explanation?: string; candidates?: MappingCandidate[]; source_label_inferred?: boolean; source_extraction_partial?: boolean; source_identity_conflict?: boolean }
+export type HistoricalQuestion = { id: string; course_id: string; source: string; source_document: string; source_resource_id: string | null; exam_year: number | null; prompt: string; concept_id: string | null; topic_label: string; difficulty: number | null; paper_part: string | null; question_kind: 'quiz' | 'main'; question_number: string | null; subpart: string | null; marks: number | null; source_page: number | null; assessment_type: string; question_format: string; mapping_confidence: number | null; mapping_metadata: MappingMetadata; review_status: string }
 export type HistoricalRanking = { concept_id: string; concept_name: string; question_count: number; average_difficulty: number | null; score: number }
 export type HistoricalQuestionEvidence = {
   id: string
-  year: number
+  year: number | null
   source: string
   source_document: string
   source_resource_id: string | null
@@ -113,6 +113,7 @@ export type HistoricalQuestionEvidence = {
 type HistoricalOccurrences = {
   question_count: number
   year_counts: { year: number; count: number }[]
+  undated_count?: number
   supporting_questions: HistoricalQuestionEvidence[]
 }
 
@@ -131,7 +132,7 @@ export type HistoricalFrequency = {
     topic_name: string
     unit_label?: string | null
     repeat_count: number
-    last_seen: number
+    last_seen: number | null
     total_marks: number
   })[]
   repeated_questions?: (HistoricalOccurrences & { prompt: string })[]

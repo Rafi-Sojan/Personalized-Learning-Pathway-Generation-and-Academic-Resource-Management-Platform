@@ -91,7 +91,7 @@ Development startup creates missing tables automatically. No account or course i
 alembic -c backend/alembic.ini upgrade head
 ```
 
-The current application requires `0016_exam_pdf_page_identity`. Back up an existing database before upgrading and record the prior and resulting Alembic revisions. The `0016` downgrade drops PDF page fingerprints, and the `0015` downgrade drops original question fingerprints. Retain the backup for either downgrade. For upgrades that cross `0014`, verify that legacy plans received a start date and each plan item received its concept's course ID. The `0014` downgrade represents a semester plan by its first ordered course.
+The current application requires `0017_nullable_exam_year`. Back up an existing database before upgrading and record the prior and resulting Alembic revisions. If undated questions have been stored, keep `0017` or restore the pre-upgrade backup for rollback. The migration refuses to restore a required year while any rows are undated. The `0016` downgrade drops PDF page fingerprints, and the `0015` downgrade drops original question fingerprints. For upgrades that cross `0014`, verify that legacy plans received a start date and each plan item received its concept's course ID. The `0014` downgrade represents a semester plan by its first ordered course.
 
 PostgreSQL remains authoritative. Redis may be flushed or unavailable without destroying progress, quiz, or roadmap records.
 

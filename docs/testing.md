@@ -1,9 +1,9 @@
 # Test and Verification Specification
 
 **Document ID:** ILR-TST-001
-**Version:** 3.36
+**Version:** 3.40
 **Status:** Implementation-complete development baseline
-**Last reviewed:** 2026-12-06
+**Last reviewed:** 2026-12-07
 
 ## 1. Verification objectives
 
@@ -307,6 +307,31 @@ The authenticated application shell and dashboard use the same decoder for brows
 - A pre-migration SQLite duplicate fixture detected a metadata-only re-export in the same course, preserved existing review statuses, and left the database byte-for-byte intact. A read-only check of the older local archive reviewed one historical PDF and found no duplicate group or legacy source issue.
 - The supplied packet's three missing rows were transcribed against their original PDF pages in a disposable API replay, and the 31 missing marks were supplied from the checksum-bound annotation. All 66 rows matched the annotated identities and marks and remained pending review. The frequency endpoint returned zero.
 - The optional CPU comparison used the pinned local MiniLM artifact. The original ranking and both pretrained ranking scopes used the same 35 eligible question/topic pairs for first-choice scoring. [Evaluation §6.3](evaluation.md#63-mark-recovery-and-offline-matcher-comparison)
+
+### 2.42 Photographed question-table recovery added 2026-12-06
+
+- Backend tests cover failure before persistence, the shared character limit, ambiguous label reconstruction, private source retrieval, duplicate rejection, and pending-review exclusion from frequency. Chromium tests cover the import-form warning, file retention after rejection, and the review warning for a reconstructed number.
+- The local Python suite passed 178 tests and skipped two service-dependent cases. All 19 Chromium tests, the production frontend build, Ruff, mypy, and the release verifier passed.
+- The isolated OCR runtime passed the mixed-PDF API and syllabus-worker test. In a separate replay of the real HS251TA photo, all ten identities and marks matched the printed table. The MA211TC annotation rerun preserved its extraction baseline. [Evaluation §6.5](evaluation.md#65-photographed-table-recovery)
+
+### 2.43 RVCE corpus corrective replay added 2026-12-06
+
+- Regression cases cover two courses starting on one PDF page, year-prefixed stream suffixes, detached quiz labels, repeated photographed headers, and numbered main subparts. A real `22MA11C` CIE-I import returned nine pending candidates with a partial-table warning and zero frequency. The API rejected the same paper under `22MA11B`.
+- Manual intake preserved the original PDF and source page, rejected an out-of-range page, and allowed additional transcriptions without adding pending rows to frequency. The isolated replay saved 65 pending transcriptions against 14 original PDFs. The learner interface test covers recovery from a failed OCR upload while retaining the selected PDF.
+- The local Python suite passed 184 tests. The real mixed-PDF OCR test passed separately. The local suite skipped PostgreSQL/Redis service integration. The production frontend build, Chromium checks, Ruff, mypy, and release verification passed.
+- The corrected corpus and the independently scored MA211TC packet were replayed after the parser changes. MA211TC retained 63 out of 66 matched identities, 32 exact marks, and zero incorrect marks. [Corpus findings](evaluation.md#67-corpus-review-and-corrective-replay)
+
+### 2.44 RVCE source review and layout regressions added 2026-12-07
+
+- Regression tests isolate scrutiny and solution pages, preserve lettered instructions with their shared-mark question, and recover detached labels without overwriting intact questions on other pages. A fixture verifies that printed alternatives stay available for review. A photographed CIE table fixture verifies recovery when the source omits a Part heading and the number column header.
+- The API and browser tests cover manual scan course-code confirmation. A visible digital mismatch still returns HTTP `422`. The isolated replay retained all 15 original PDFs and 180 transcribed questions as pending. Frequency stayed at zero. The MA211TC check preserved 63 identities and 32 exact marks with zero incorrect marks.
+- The local Python suite passed 189 tests. It skipped the OCR runtime and PostgreSQL/Redis service-dependent cases. The four OCR regression tests passed in the isolated OCR runtime. All 19 Chromium tests, the frontend build and bundle gate, Ruff, mypy, and release verification passed. [Corpus findings](evaluation.md#68-source-review-and-layout-reconciliation)
+
+### 2.45 Photographed-page retry and undated archives added 2026-12-07
+
+- The local Python suite passed 194 tests. PostgreSQL, Redis, and real OCR were exercised separately in a disposable runtime. Ten selected integration and OCR tests passed, including the undated archive, the correction gate for an unnumbered OCR alternative, and duplicate scan verification across separate PDFs. The focused Chromium flow passed with the year input left blank. The production build and bundle budget passed.
+- SQLite and PostgreSQL applied `0017_nullable_exam_year`, downgraded to `0016_exam_pdf_page_identity` on fresh test data, and upgraded again. Once the PostgreSQL test stored an undated question, the migration rejected downgrade to the required-year schema.
+- The authenticated source replay preserved 194 pending questions and 16 original PDFs with zero verified frequency. All 45 previously empty OCR pages received a visual role disposition. [Evaluation §6.9](evaluation.md#69-photographed-pages-and-undated-papers)
 
 ## 3. Security-focused tests
 

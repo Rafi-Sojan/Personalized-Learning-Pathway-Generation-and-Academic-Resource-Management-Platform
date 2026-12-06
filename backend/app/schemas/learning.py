@@ -39,7 +39,7 @@ class Resource(BaseModel):
 class HistoricalExamQuestionCreate(BaseModel):
     course_id: str
     source: str = Field(min_length=1, max_length=240)
-    exam_year: int = Field(ge=1900, le=2100)
+    exam_year: int | None = Field(default=None, ge=1900, le=2100)
     prompt: str = Field(min_length=5, max_length=20000)
     concept_id: str | None = None
     difficulty: int | None = Field(default=None, ge=1, le=5)
@@ -53,7 +53,7 @@ class HistoricalExamQuestionCreate(BaseModel):
 class HistoricalExamImportRequest(BaseModel):
     course_id: str
     source: str = Field(min_length=1, max_length=240)
-    exam_year: int = Field(ge=1900, le=2100)
+    exam_year: int | None = Field(default=None, ge=1900, le=2100)
     text: str = Field(min_length=5, max_length=500000)
     assessment_type: str = Field(default="unknown", pattern="^(quiz|test|see|assignment|lab|practice|unknown)$")
     question_format: str = Field(default="unknown", pattern="^(objective|short|long|numerical|coding|practical|unknown)$")
@@ -88,7 +88,7 @@ class HistoricalExamPaperResponse(BaseModel):
     id: str
     title: str
     source: str
-    exam_year: int
+    exam_year: int | None
 
 
 class HistoricalExamSourceQuestionCreate(BaseModel):
@@ -110,7 +110,7 @@ class HistoricalExamQuestionResponse(BaseModel):
     id: str
     course_id: str
     source: str
-    exam_year: int
+    exam_year: int | None
     prompt: str
     concept_id: str | None
     topic_label: str

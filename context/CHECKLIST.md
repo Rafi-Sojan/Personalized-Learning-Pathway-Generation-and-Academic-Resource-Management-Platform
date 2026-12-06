@@ -1,6 +1,6 @@
 # Verification and Acceptance Checklist
 
-**Handoff reference · Version 1.2 · 2026-12-06**
+**Handoff reference · Version 1.6 · 2026-12-07**
 
 Checked items record evidence observed in the local development pass. Open items require evidence for the named candidate or an accountable owner. [Completion and acceptance register](../docs/remaining-targets.md)
 
@@ -22,6 +22,13 @@ Use the [PYQ Heaven archive](https://pyqheaven.in/) and [Stats](https://pyqheave
 
 ## Local evidence recorded
 
+- [x] Establish the baseline on a different RVCE layout using the photographed HS251TA CIE-I paper. The original importer retained the PDF and produced zero usable complete rows from the ten printed questions. [Evaluation record](../docs/evaluation.md#64-photographed-hs251ta-cie-i-paper)
+- [x] Retest the photographed HS251TA CIE-I table after cell-based OCR recovery. The isolated API recovered all ten identities and marks, kept all rows pending review, and flagged both reconstructed numbers. With OCR disabled the API returned a clear intake error before persistence. [Evaluation record](../docs/evaluation.md#65-photographed-table-recovery)
+- [x] Replay all 561 downloaded PDFs with local OCR and record per-file outcomes. Exercise the matched AI253IA syllabus and SEE paper through the authenticated API, question review, unit frequency, and roadmap. [Corpus evaluation](../docs/evaluation.md#66-downloaded-rvce-corpus-replay)
+- [x] Retest source-page preservation and photographed recovery on all 561 PDFs, visually disposition all 19 remaining zero-row PDFs, and exercise the manual intake for the 14 genuine question papers. [Corrective replay](../docs/evaluation.md#67-corpus-review-and-corrective-replay)
+- [x] Transcribe all visible rows in the 14 earlier manual drafts and the additional `AI374TFB` scan. Verify the 180 pending rows and unchanged source bytes through the API, and rerun the full corpus with layout reconciliation. [Source review](../docs/evaluation.md#68-source-review-and-layout-reconciliation)
+- [x] Disposition the 45 previously empty OCR pages, recover exam text or transcribe the final unreadable question page, and retain undated sources with null years. Verify that the same photographed question is counted once when it appears in separate PDFs. [Photographed-page follow-up](../docs/evaluation.md#69-photographed-pages-and-undated-papers)
+- [ ] Compare the 174 remaining printed-location conflicts and partial OCR rows with their sources before approving question-frequency evidence. Confirm partial paper scope where the complete source is available. [Photographed-page follow-up](../docs/evaluation.md#69-photographed-pages-and-undated-papers)
 - [x] 166 Python tests, Ruff, mypy, and the release verifier passed. The two service-dependent cases were exercised separately. [Testing specification](../docs/testing.md)
 - [x] The locked frontend build and 17 Chromium scenarios passed on Node `24.22.1` and npm `11.21.1`. [Testing specification](../docs/testing.md)
 - [x] Separate disposable checks exercised SQLite and PostgreSQL migrations through `0015_exam_source_identity`, the document worker, real OCR, Redis fallback and recovery, protected metrics, and checksum-verified restore. [Testing specification](../docs/testing.md)

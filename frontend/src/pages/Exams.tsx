@@ -17,7 +17,7 @@ export function Exams() {
   const [concepts, setConcepts] = useState<Concept[]>([])
   const [frequency, setFrequency] = useState<HistoricalFrequency | null>(null)
   const [source, setSource] = useState('University examination')
-  const [year, setYear] = useState(String(new Date().getFullYear()))
+  const [year, setYear] = useState('')
   const [assessmentType, setAssessmentType] = useState('unknown')
   const [questionFormat, setQuestionFormat] = useState('unknown')
   const [partAIsQuiz, setPartAIsQuiz] = useState(true)
@@ -36,6 +36,8 @@ export function Exams() {
   const [loading, setLoading] = useState(false)
   const [message, setMessage] = useState('')
   const [error, setError] = useState('')
+  const [importError, setImportError] = useState('')
+  const [manualImport, setManualImport] = useState(false)
   const requestSequence = useRef(0)
   const activeCourseId = useRef('')
   const requestedArchiveScope = useRef('')
@@ -48,6 +50,8 @@ export function Exams() {
     if (subjectChanged) {
       setConcepts([])
       setUnitFilter('')
+      setImportError('')
+      setManualImport(false)
     }
     setVisibleQuestions(100)
     setFrequency(null)
@@ -120,24 +124,38 @@ export function Exams() {
   /** Reload the archive whenever the subject or filter inputs change. */
   useEffect(() => { void refresh() }, [refresh, refreshVersion])
 
-  /** Parse and import the selected paper PDF, then refresh its subject statistics. */
+  /** Save extracted rows or the supplied first transcription, then refresh the archive. */
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (!file || !courseId) return
     setBusy(true)
-    setError('')
+    setImportError('')
     setMessage('')
     try {
-      const imported = await importExamPaperPdf(courseId, source.trim(), Number(year), file, assessmentType, questionFormat, partAIsQuiz)
+      const values = new FormData(event.currentTarget)
+      const paperPart = String(values.get('manual_part') ?? '') || null
+      const marks = String(values.get('manual_marks') ?? '')
+      const firstQuestion = manualImport ? {
+        prompt: String(values.get('manual_prompt')).trim(), source_page: Number(values.get('manual_page')),
+        question_number: String(values.get('manual_number')).trim(), subpart: String(values.get('manual_subpart') ?? '').trim() || null,
+        paper_part: paperPart, question_kind: paperPart === 'A' && partAIsQuiz ? 'quiz' as const : 'main' as const,
+        marks: marks === '' ? null : Number(marks), assessment_type: assessmentType,
+      } : undefined
+      const printedCourseCode = String(values.get('printed_course_code') ?? '').trim()
+      const imported = await importExamPaperPdf(courseId, source.trim(), year ? Number(year) : null, file, assessmentType, questionFormat, partAIsQuiz, firstQuestion, printedCourseCode)
       if (activeCourseId.current !== courseId) return
       const quizItems = imported.filter((question) => question.question_kind === 'quiz').length
       const mainQuestions = imported.length - quizItems
-      setMessage(`Imported ${mainQuestions} main questions and ${quizItems} quiz items from ${file.name}.`)
+      setMessage(firstQuestion
+        ? `Saved the first question from ${file.name} for review.`
+        : `Imported ${mainQuestions} main questions and ${quizItems} quiz items from ${file.name}.`)
       setFile(null)
+      setYear('')
+      setManualImport(false)
       setRefreshVersion((version) => version + 1)
       setPaperVersion((version) => version + 1)
     } catch (reason) {
-      if (activeCourseId.current === courseId) setError(reason instanceof Error ? reason.message : 'Unable to parse this paper')
+      if (activeCourseId.current === courseId) setImportError(reason instanceof Error ? reason.message : 'Unable to parse this paper')
     } finally {
       setBusy(false)
     }
@@ -179,7 +197,7 @@ export function Exams() {
   /** Render source actions even when the question is outside the visible archive rows. */
   function renderEvidence(questions: HistoricalQuestionEvidence[]) {
     return <ul className="exam-evidence-list">{questions.map((question) => {
-      const label = `${question.year} · ${question.source_document || question.source}${question.source_page ? ` · p. ${question.source_page}` : ''}`
+      const label = `${question.year ?? 'Undated'} · ${question.source_document || question.source}${question.source_page ? ` · p. ${question.source_page}` : ''}`
       const resourceId = question.source_resource_id
       return <li key={question.id}>{resourceId
         ? <button type="button" className="secondary" aria-label={`Open source paper ${label}`} onClick={() => void openSourcePaper(resourceId, question.source_page)}>{label}</button>
@@ -208,13 +226,26 @@ export function Exams() {
       <form className="form-grid" onSubmit={submit}>
         <label>Subject<select required value={courseId} onChange={(event) => selectCourse(event.target.value)}>{courses.map((course) => <option key={course.id} value={course.id}>{course.code} · {course.title}</option>)}</select></label>
         <label>Paper / exam name<input required maxLength={240} value={source} onChange={(event) => setSource(event.target.value)} placeholder="2025 Main Examination" /></label>
-        <label>Exam year<input required type="number" min="1900" max="2100" value={year} onChange={(event) => setYear(event.target.value)} /></label>
+        <label>Exam year <span>(if printed)</span><input type="number" min="1900" max="2100" value={year} onChange={(event) => setYear(event.target.value)} /></label>
         <label>Assessment type<select value={assessmentType} onChange={(event) => setAssessmentType(event.target.value)}><option value="quiz">Quiz</option><option value="test">Test / CIE</option><option value="see">SEE</option><option value="assignment">Assignment</option><option value="lab">Lab</option><option value="practice">Practice</option><option value="unknown">Unknown</option></select></label>
         <label>Question format<select value={questionFormat} onChange={(event) => setQuestionFormat(event.target.value)}><option value="unknown">Unspecified / mixed</option><option value="objective">Objective</option><option value="short">Short answer</option><option value="long">Long answer</option><option value="numerical">Numerical</option><option value="coding">Coding</option><option value="practical">Practical</option></select></label>
         <label className="checkbox-label"><input type="checkbox" checked={partAIsQuiz} onChange={(event) => setPartAIsQuiz(event.target.checked)} /> Part A is the quiz section</label>
         <label>PDF file<input required type="file" accept="application/pdf,.pdf" onChange={(event) => setFile(event.target.files?.[0] ?? null)} /></label>
+        <label className="checkbox-label full-field"><input type="checkbox" checked={manualImport} onChange={(event) => setManualImport(event.target.checked)} /> Enter the first question manually</label>
+        {manualImport && <fieldset className="form-grid full-field" disabled={busy}>
+          <legend>First printed question</legend>
+          <label className="full-field">Question text<textarea name="manual_prompt" required minLength={4} maxLength={20_000} rows={3} /></label>
+          <label>PDF page<input name="manual_page" type="number" min={1} step={1} defaultValue={1} required /></label>
+          <label>Paper part<select name="manual_part"><option value="">Unspecified</option><option value="A">Part A</option><option value="B">Part B</option><option value="C">Part C</option><option value="D">Part D</option></select></label>
+          <label>Printed question number<input name="manual_number" required maxLength={32} /></label>
+          <label>Printed subpart<input name="manual_subpart" maxLength={32} /></label>
+          <label>Marks<input name="manual_marks" type="number" min={0} max={1000} step="any" /></label>
+          <label>Printed course code <span>(if the scan was misread)</span><input name="printed_course_code" maxLength={32} /></label>
+          <small className="full-field">This saves the original PDF and this question for review. Add more from the retained paper.</small>
+        </fieldset>}
         <small>Printed CIE/SEE and Part A/Part B headings take precedence; the selected metadata is used when the PDF does not declare them. Imported questions remain pending review.</small>
         <button className="primary" type="submit" disabled={!courseId || !file || busy}>{busy ? 'Parsing paper…' : 'Import paper'}</button>
+        {importError && <p className="form-error full-field" role="alert">{importError}</p>}
       </form>
       {!courses.length && <p className="empty-state">Add a subject before importing its papers.</p>}
     </section>
@@ -234,9 +265,9 @@ export function Exams() {
       <small>These filters apply to both the searchable archive and the verified frequency evidence.</small>
       {loading && <p aria-live="polite">Updating subject statistics…</p>}
       {frequency?.topics.length ? <div className="exam-frequency-list">{frequency.topics.map((topic) => <article className="exam-frequency-row" key={topic.topic_key}>
-        <div className="exam-frequency-heading"><strong>{topic.unit_label ? `Unit ${topic.unit_label} · ` : ''}{topic.topic_name}</strong><span>{topic.question_count} question{topic.question_count === 1 ? '' : 's'} · {topic.last_seen} last asked</span></div>
+        <div className="exam-frequency-heading"><strong>{topic.unit_label ? `Unit ${topic.unit_label} · ` : ''}{topic.topic_name}</strong><span>{topic.question_count} question{topic.question_count === 1 ? '' : 's'}{topic.last_seen !== null ? ` · ${topic.last_seen} last asked` : ''}</span></div>
         <div className="exam-frequency-track" aria-label={`${topic.question_count} questions`}><i style={{ width: barWidth(topic.question_count) }} /></div>
-        <div className="exam-year-list">{topic.year_counts.map((item) => <span key={item.year}>{item.year}: {item.count}</span>)}</div>
+        <div className="exam-year-list">{topic.year_counts.map((item) => <span key={item.year}>{item.year}: {item.count}</span>)}{Boolean(topic.undated_count) && <span>Undated: {topic.undated_count}</span>}</div>
         {topic.total_marks > 0 && <small>{topic.total_marks} total documented marks</small>}
         <details><summary>Source questions</summary>{renderEvidence(topic.supporting_questions)}</details>
       </article>)}</div> : !loading && <p className="empty-state">No verified, concept-mapped main questions match the current filters. Review the extracted rows and assign syllabus topics first.</p>}
@@ -246,7 +277,7 @@ export function Exams() {
       <h2>Repeated question wording</h2>
       {repeatedQuestions.length ? <div className="exam-frequency-list">{repeatedQuestions.map((repeat) => <article className="exam-frequency-row" key={repeat.prompt}>
         <p>{repeat.prompt}</p>
-        <div className="exam-year-list">{repeat.year_counts.map((item) => <span key={item.year}>{item.year}: {item.count}</span>)}</div>
+        <div className="exam-year-list">{repeat.year_counts.map((item) => <span key={item.year}>{item.year}: {item.count}</span>)}{Boolean(repeat.undated_count) && <span>Undated: {repeat.undated_count}</span>}</div>
         <details><summary>{repeat.question_count} source occurrences</summary>{renderEvidence(repeat.supporting_questions)}</details>
       </article>)}</div> : !loading && <p className="empty-state">No verified main questions with repeated wording match these filters.</p>}
     </section>
@@ -255,9 +286,12 @@ export function Exams() {
       <div className="panel-heading"><div><span className="section-kicker">Searchable records</span><h2>Question archive</h2></div><span className="section-kicker">{Math.min(visibleQuestions, questions.length)} of {questions.length} shown</span></div>
       {courseId && <SourceQuestionForm key={courseId} courseId={courseId} paperVersion={paperVersion} onAdded={sourceQuestionAdded} onOpenPaper={openSourcePaper} />}
       {questions.length ? questions.slice(0, visibleQuestions).map((question) => <article className="roadmap-row" id={`question-${question.id}`} key={question.id}>
-        <span className="roadmap-number">{question.exam_year}</span>
+        <span className="roadmap-number">{question.exam_year ?? 'Undated'}</span>
         <div><strong>{question.question_number ? `${question.question_number}${question.subpart ? `(${question.subpart})` : ''}. ` : ''}{question.prompt}</strong><p>{question.source_document || question.source} · {question.source_page ? `p. ${question.source_page} · ` : ''}{question.paper_part ? `Part ${question.paper_part} · ` : ''}{question.question_kind === 'quiz' ? 'Quiz item' : 'Main question'} · {question.assessment_type} · {question.question_format}{question.marks !== null ? ` · ${question.marks} marks` : ''}{question.difficulty !== null ? ` · difficulty ${question.difficulty}/5` : ''} · {question.topic_label} · {question.review_status}</p>
           {question.review_status === 'pending_review' && question.mapping_metadata.explanation && <p className="mapping-evidence"><strong>Mapping engine:</strong> {question.mapping_metadata.explanation}{question.mapping_confidence !== null ? ` Best score ${Math.round(question.mapping_confidence * 100)}%.` : ''}{question.mapping_metadata.candidates?.length ? ` Candidates: ${question.mapping_metadata.candidates.slice(0, 3).map((candidate) => `${candidate.name ?? candidate.concept_id}${candidate.score !== undefined ? ` ${Math.round(candidate.score * 100)}%` : ''}`).join(', ')}.` : ''} Review this suggestion against the source before verification.</p>}
+          {question.review_status === 'pending_review' && question.mapping_metadata.source_label_inferred && <p className="mapping-evidence">Confirm this reconstructed question number on the original paper before verification.</p>}
+          {question.review_status === 'pending_review' && question.mapping_metadata.source_extraction_partial && <p className="mapping-evidence">Check this partial extraction against the original PDF. Fill in the printed question number before verifying an unnumbered row.</p>}
+          {question.review_status === 'pending_review' && question.mapping_metadata.source_identity_conflict && <p className="mapping-evidence">Another extracted row uses this printed location. Compare both rows with the original before verification.</p>}
           {question.source_resource_id && <button className="secondary" type="button" onClick={() => void openSourcePaper(question.source_resource_id!, question.source_page)}>Open original PDF{question.source_page ? ` · page ${question.source_page}` : ''}</button>}
           <QuestionReviewForm key={question.review_status} question={question} concepts={concepts} onReview={(status, options) => saveQuestionReview(question, status, options)} />
         </div>

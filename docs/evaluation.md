@@ -1,9 +1,9 @@
 # Evaluation and Acceptance Plan
 
 **Document ID:** ILR-EVAL-001
-**Version:** 2.12
+**Version:** 2.18
 **Status:** Implementation-complete development baseline
-**Last reviewed:** 2026-12-06
+**Last reviewed:** 2026-12-07
 
 ## 1. Learning quality
 
@@ -110,6 +110,114 @@ The offline comparison used `cross-encoder/ms-marco-MiniLM-L6-v2` at revision `c
 These are forced ranking choices on rows with one parsed question and one annotated concept. The application's current decision policy accepted 12 correct suggestions and zero incorrect suggestions among the 38 expected assignments in the earlier end-to-end comparison. The model experiment did not calibrate a confidence or abstention threshold. Retain the current application matcher and evaluate on independently reviewed papers before reconsidering deployment.
 
 To reproduce the optional comparison, install `onnxruntime` and `tokenizers` in a separate evaluation environment with the normal repository dependencies. Place the pinned export as `model.onnx` and the corresponding `tokenizer.json` in a local directory. Run `scripts/evaluate_exam_layout.py PAPER TOPIC_ANNOTATION --syllabus SYLLABUS --reranker-dir MODEL_DIRECTORY`. The evaluator records both artifact hashes. Documents and private annotation files stay local.
+
+### 6.4 Photographed HS251TA CIE-I paper
+
+The separately supplied one-page Principles of Management and Economics paper (HS251TA, CIE-I, 6 November 2025) contains five Part A questions worth two marks each and five Part B questions worth ten marks each. The printed rows were inspected visually before running a checksum-bound annotation through the current parser and the isolated API. The underlying OCR text layer has readable characters but loses the table's row and column order.
+
+| Extraction path | Rows emitted | Printed identities matched out of 10 | Exact marks out of 10 |
+|---|---:|---:|---:|
+| Baseline API with CIE selected | 3 | 1 | 0 |
+| Embedded positional text, tested directly | 7 | 4 | 0 |
+| Fresh Tesseract OCR, automatic page segmentation | 5 | 2 | 1 |
+| Fresh Tesseract OCR, single-block mode | 2 | 0 | 0 |
+
+Each comparison uses the CIE assessment fallback, consistent with the upload form. The baseline API selected the plain-text extraction and imported an instruction as an unsectioned question plus two incorrect prompts using the same Part B question number. It emitted zero Part A quiz rows. The sole identity match was the duplicated number and did not yield an accurate complete question. The better fresh-OCR run also assigned one incorrect mark to a matched row. The ordinary low-text OCR trigger skipped this paper because it contained a substantial embedded text layer.
+
+The baseline API retained the original PDF byte for byte, excluded pending rows from frequency, and rejected an exact copy with HTTP `409`. The isolated test covered extraction and archive behavior. Syllabus mapping and roadmap quality were outside this paper-only check.
+
+### 6.5 Photographed table recovery
+
+An isolated API replay of the same HS251TA CIE-I photo used local Tesseract with no network access. The importer traced the visible table rules, read each question cell individually, and associated each row with the printed marks column. With OCR enabled, the import returned HTTP `201` and recovered all 10 printed Part/number identities and all 10 marks. It classified all rows as CIE, split them into five quiz and five main questions, and kept the original PDF and page references. The printed Part A labels 2–4 supported reconstruction of labels 1 and 5. Both were flagged for source review.
+
+Each recovered prompt contained a checked phrase from its printed row. The import recorded `table_ocr` in the audit log and returned HTTP `409` for an identical upload. All imported rows remained pending review and frequency returned zero. Prompt OCR still produced occasional character and punctuation errors, so a reviewer should compare the wording with the source before verifying a question. With OCR disabled, the import returned HTTP `422` with recovery guidance and created no source or question record.
+
+The MA211TC packet retained its existing automatic extraction baseline of 63 out of 66 printed identities, 32 exact marks, and zero wrong marks. The photographed-table check covers one single-page RVCE layout. Additional photo layouts require independent evaluation.
+
+### 6.6 Downloaded RVCE corpus replay
+
+On 2026-12-06, the offline replay checked all 561 entries and 4,911 pages in the download inventory. Each PDF was checked against its recorded SHA-256 and page count. The run used revision `1e8b898` with the working-tree photographed-table recovery and the local Tesseract runtime. It evaluated the same extraction and scoping functions used by the backend. It omitted assessment form defaults so the counts show what the parser classified from the documents. The source documents and the detailed report remain local.
+
+| Corpus category | PDFs tested | PDFs yielding candidates within the default upload limit | Over the 10 MiB upload cap | No candidates within the cap |
+|---|---:|---:|---:|---:|
+| CIE | 277 | 243 | 0 | 34 |
+| SEE | 169 | 164 | 4 | 1 |
+| Combined CIE and SEE packets | 84 | 80 | 4 | 0 |
+| Syllabus | 31 | 31 | 0 | 0 |
+
+The authenticated upload route returned HTTP `413` for all eight oversized papers and retained no paper records. Offline diagnostics continued for those PDFs to measure parser output. Across all papers, the parser emitted 8,913 candidate rows with 5,565 marks and a valid source page on every row. It detected 423 repeated page/part/number/subpart/assessment keys across 139 PDFs, and left the assessment undetermined on 4,033 rows. OCR recovered text on 596 of 641 low-text pages and produced the first candidates in 100 papers. The photographed-table gate rejected 23 CIE PDFs. Another 12 papers yielded no candidates outside that gate.
+
+Visual spot checks confirmed 11 printed rows in the rejected `22MA11C` CIE-I table, including dotted IDs and a split main question. The rejected `22ES14E` CIE-II table contains 13 printed rows and repeats its table headers across the quiz and main sections. A photographed `EC234AI` Part B test contains nine prompts and subparts but yielded no rows. A Signals and Systems scheme-and-solution PDF also yielded zero rows, as expected from its printed header. These checks distinguish missing extraction from expected exclusions.
+
+The syllabus parser found 895 distinct section slices across the 31 books, with 866 yielding concept candidates and 684 yielding unit-linked candidates. These are document-specific slices, including repeated courses across different books. It emitted 47,291 concept candidates, with 79 missing source pages across five files. The `AS266TEA` slice reproduced one cause. The selector omitted the physical page marker when a new course began on an already used PDF page, leaving the first 20 candidates in that slice without a page reference. The corpus counts measure output coverage and review workload. Printed-row, mark, concept, and topic-assignment accuracy require independently annotated sources.
+
+A separate authenticated API replay paired the `AI253IA` syllabus and SEE paper in a disposable database. It generated 106 concept candidates across Units I–V and imported 17 pending question candidates. Frequency stayed at zero until one matching Unit I question and concept were verified for the smoke check. The Unit I frequency then showed one mapped main question, and the API persisted a three-session SEE roadmap. No bulk records were imported into the learner archive.
+
+### 6.7 Corpus review and corrective replay
+
+The corrective replay reran all 561 original PDFs against the same checksum-bound inventory. The parser verified the physical pages on all 47,478 syllabus concept candidates and reduced the count of candidates with a missing page from 79 to zero. Syllabus scoping retains the starting page marker when two courses begin on the same PDF page.
+
+| Measure | Baseline | After changes |
+|---|---:|---:|
+| Papers with extraction candidates among 530 original PDFs | 495 | 511 |
+| Original papers rejected by the photographed-table gate | 23 | 7 |
+| Question candidates with a parsed mark | 5,565 | 5,650 |
+| Repeated question identities in the diagnostic output | 423 | 351 |
+| Papers with a repeated question identity | 139 | 125 |
+
+The parser now recognizes detached dotted quiz labels and labels such as `2. (a)`. It skips identified exam instructions and scrutiny forms. The positioned table fallback recovered pending candidates from 16 previously rejected papers. It labels these extractions partial because OCR can miss rows or characters. The `22MA11C` CIE-I sample produced nine candidates from 11 printed rows. The API retained the printed suffix and rejected the paper under `22MA11B`. Rows sharing a printed location carry an archive warning so the reviewer can compare the candidates with the source. The conflict export lists 245 locations across 125 PDFs. Repeated locations can include printed alternatives.
+
+All 19 original papers that still yielded zero candidates received a visual source check. Five were solution-only copies and remain excluded. The other 14 supplied 65 visibly legible questions or subparts for manual draft entry. An isolated API replay retained all 14 source PDFs and all 65 transcribed rows as pending. Frequency remained zero throughout. The draft includes source checksums and physical pages. It covers the selected questions only. Full question, mark, topic, and syllabus validation still requires row-by-row source review.
+
+All eight original PDFs rejected by the 10 MiB upload cap have separate upload copies below that cap. The conversion preserved physical page count, size, order, and extracted digital text. Two image-only documents required rerendering their scanned pages. All eight derivatives yielded extraction candidates. OCR recovered fewer candidates from three derivatives than from their corresponding originals. Each derivative carries its source and derivative checksum, and the originals remain available for source review.
+
+### 6.8 Source review and layout reconciliation
+
+The 2026-12-07 replay processed all 561 checksum-matched originals and all 4,911 physical pages with zero file or parser errors. It evaluated 530 question-paper PDFs and 31 syllabus PDFs.
+
+| Measure | Previous replay | Current replay |
+|---|---:|---:|
+| Paper PDFs yielding question candidates | 511 | 513 |
+| Papers rejected by the photographed-table gate | 7 | 2 |
+| Automatic question candidates | 8,888 | 9,097 |
+| Candidates with a parsed mark | 5,650 | 5,757 |
+| Repeated printed-location keys | 245 | 179 |
+| Papers with a repeated key | 125 | 111 |
+| Extra rows at repeated keys | 351 | 262 |
+| Syllabus concept candidates retaining a physical page | 47,478 | 47,478 |
+
+The checksum-keyed comparison found 177 repeated keys that persisted, two new repeated keys, and 68 prior keys that no longer repeated. Reconciled pages combine evidence from the text stream and layout. Punctuated instructions inside a shared-mark question stay with that question. The remaining export identifies each unresolved key by source checksum, physical page, Part, question number, subpart, and assessment. Rendered source checks confirmed that a network-analysis packet contained an administrative scrutiny sheet and that a discrete-mathematics paper printed genuine alternatives with distinct question numbers. Candidate and collision counts measure extraction coverage and review workload. The annotated MA211TC check retained 63 of 66 question identities and 32 exact marks with zero incorrect marks.
+
+Every visible numbered question in the 14 earlier manual drafts was transcribed, expanding their 65 starting entries to 164. A further Explainable Artificial Intelligence scan supplied 16 rows for a combined 180 pending entries across 15 PDFs. The isolated API retained every original PDF byte for byte and reported zero frequency for every subject throughout the replay. The draft uses the visibly printed course code `22EM206` for the make-up SEE paper, records December 2024 for the `AI255TBA` CIE-II paper, and retains unknown years for three sources. The disposable API test used a placeholder year for those three sources because the current import form requires a year. Partial paper scope, shared marks, optional questions, and references to printed figures are recorded with the draft.
+
+For `AI374TFB`, the original scan visibly prints the correct code while its invisible OCR layer reports `AL374TFB`. Default import rejected the mismatch. The manual scan confirmation accepted the checked code and saved all 16 rows as pending. Ten of the 17 PDFs that yielded no automatic candidates now have complete drafts for their supplied pages. The remaining seven are answer sheets, including the two newly excluded management and economics schemes. Some supplied pages are continuation sheets or individual parts of an exam. Coverage refers to the supplied pages.
+
+All eight upload-size copies yielded candidates in the current replay. Three produced fewer candidates than the corresponding originals. The per-file report records both counts. OCR returned text for 596 of the 641 low-text pages, leaving 45 such pages across 32 papers for source review.
+
+The per-file replay, conflict comparison, and transcriptions are private local evidence. The open review covers 179 current collisions, low-text pages and partial OCR, missing metadata, and independent checks of syllabus units, topic mapping, frequency, and roadmap quality. Archive verification used a disposable database.
+
+### 6.9 Photographed pages and undated papers
+
+The follow-up individually inspected all 45 pages that had previously returned empty OCR. Eight were blank or template pages, five contained answer material, and 32 contained question material. A bounded grayscale and contrast retry recovered text from 31 question pages and three answer pages. The parser emitted zero candidates from the five answer pages in the targeted replay. The remaining question page, physical page 22 of a `CS241AT` packet, shows 14 marked subparts worth 73 printed marks across the available choices. Those subparts were transcribed against the original page. Printed course and date metadata came from the preceding page of the SEE paper.
+
+The isolated API replay saved 194 pending rows against 16 byte-identical source PDFs. Three source papers had no supported year. Their stored year is null. The earlier placeholder was eliminated from the replay. Pending rows continued to contribute zero verified frequency. A real-service regression with verified undated and dated rows showed that undated questions contribute to unfiltered totals while year bounds, dated buckets, and last-seen year rely on dated evidence. The roadmap recency score uses dated rows.
+
+The option-parser pass uses visible left-column anchors when reconciling digital alternatives. When OCR loses a major number after a printed `OR`, the parser can retain supported prompt text as a partial, unnumbered row. Verification of that row requires a source-checked number. The review restriction persists when a learner clears or changes the topic mapping.
+
+| Measure | Previous replay | Follow-up replay |
+|---|---:|---:|
+| Question-paper PDFs with candidates | 513 | 521 |
+| Automatic question candidates | 9,097 | 9,284 |
+| Candidates with a parsed mark | 5,757 | 5,816 |
+| Repeated question-location keys | 179 | 174 |
+| Papers with a repeated key | 111 | 110 |
+| OCR pages yielding text | 596 | 630 |
+
+All 561 originals and 4,911 physical pages were replayed with zero file errors. The 174 flagged keys include 168 that persisted and six newly surfaced keys. Four of those six retain the same physical location and changed assessment classification. The other two come from the same photographed `CS344AI` page in two PDFs. The per-location report preserves all unresolved rows for source review.
+
+Three photographed question pages matched pixel for pixel in reduced-size previews across combined packets and standalone PDFs. Their serialized single-page PDF hashes differed. A scan fingerprint independently matched all three pairs using their underlying JPEG, crop and drawing information. The isolated `CS344AI` API replay verified one printed location, rejected verification of the same location on the matching scan in a different PDF, and counted one occurrence. The printed date on the shared page is Sept/Oct 2024, although the standalone filename says 2022.
+
+The follow-up resolves handling of previously unreadable pages and undated records in the review workflow. Remaining source-location conflicts, mixed-packet metadata, and independent validation of syllabus units, topic associations, marks, and teaching quality remain open.
 
 ## 7. Course-aware roadmap acceptance
 

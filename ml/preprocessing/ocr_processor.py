@@ -1,3 +1,48 @@
+from __future__ import annotations
+
+import re
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    import fitz
+
+
+_SOURCE_WORDS = frozenset({
+    "the", "and", "for", "from", "with", "each", "that", "which", "using",
+    "course", "semester", "question", "part", "marks", "unit", "module",
+    "explain", "define", "discuss", "describe", "calculate", "draw", "find",
+})
+
+
+def _recover_photo_text(page: fitz.Page) -> str:
+    """Retry an empty photographed page with two bounded text-segmentation modes."""
+    import fitz
+    from PIL import Image, ImageOps
+    import pytesseract
+
+    images = page.get_image_info()
+    if not images:
+        return ""
+    clip = page.rect
+    if len(images) == 1:
+        photo = clip & fitz.Rect(images[0]["bbox"])
+        if photo.get_area() >= clip.get_area() * 0.3:
+            clip = photo
+    scale = min(3.0, 2300 / max(clip.width, clip.height))
+    pixmap = page.get_pixmap(matrix=fitz.Matrix(scale, scale), clip=clip, colorspace=fitz.csGRAY, alpha=False)
+    image = ImageOps.autocontrast(Image.frombytes("L", (pixmap.width, pixmap.height), pixmap.samples), cutoff=1)
+    for segmentation in (6, 11):
+        try:
+            text = normalize_ocr_text(pytesseract.image_to_string(image, config=f"--psm {segmentation}", timeout=6))
+        except RuntimeError:
+            continue
+        words = re.findall(r"\b[a-z]{3,}\b", text.casefold())
+        # Reject stray letters recognized on blank, illustrated, or severely blurred pages.
+        if len(words) >= 20 and len(_SOURCE_WORDS.intersection(words)) >= 4:
+            return text
+    return ""
+
+
 def normalize_ocr_text(text: str) -> str:
     """Normalize OCR spacing while retaining line boundaries for syllabus parsing."""
     lines = (" ".join(line.split()) for line in text.replace("\u00ad", "").splitlines())
@@ -82,6 +127,8 @@ def run_pdf_ocr_pages(
             text = normalize_ocr_text(
                 pytesseract.image_to_string(image)
             )
+            if not text:
+                text = _recover_photo_text(page)
 
             if len(text) > remaining:
                 raise ValueError("OCR text exceeds the configured character limit")

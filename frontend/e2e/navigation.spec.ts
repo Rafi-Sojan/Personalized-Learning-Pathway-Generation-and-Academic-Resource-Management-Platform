@@ -295,12 +295,50 @@ test('repeat evidence opens its private PDF independently of the archive rows', 
   await expect(page.locator('body')).toHaveAttribute('data-paper-target', /blob:.*#page=2$/)
 })
 
+test('photographed-paper validation keeps the selected file for first-question transcription', async ({ page }) => {
+  await prepareSyllabusWorkspace(page)
+  await page.route('**/api/v1/exams/questions?*', (route) => route.fulfill({ json: [] }))
+  await page.route('**/api/v1/exams/papers?*', (route) => route.fulfill({ json: [] }))
+  await page.route('**/api/v1/exams/frequency?*', (route) => route.fulfill({ json: emptyFrequency }))
+  await page.route('**/api/v1/concepts?*', (route) => route.fulfill({ json: [] }))
+  await page.route('**/api/v1/exams/import-pdf?*', (route) => {
+    const body = route.request().postDataBuffer()?.toString() ?? ''
+    if (body.includes('name="first_question"')) {
+      expect(body).toContain('"prompt":"Explain FPGA design flow with a diagram."')
+      expect(body).not.toContain('name="exam_year"')
+      expect(body).toContain('"question_number":"1"')
+      expect(body).toContain('"subpart":"a"')
+      expect(body).toMatch(/name="printed_course_code"\r\n\r\nCS101\r\n/)
+      return route.fulfill({ status: 201, json: [{ ...firstQuestion, review_status: 'pending_review' }] })
+    }
+    return route.fulfill({ status: 422, json: { detail: 'The photographed table has unreliable Part A/B question labels. Enable OCR or upload a clearer PDF.' } })
+  })
+
+  await page.goto('/exams?course_id=course-1')
+  const form = page.locator('form').filter({ has: page.getByRole('button', { name: 'Import paper' }) })
+  const file = form.getByLabel('PDF file')
+  await form.getByLabel('Paper / exam name').fill('Photographed CIE paper')
+  await file.setInputFiles({ name: 'photo.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.7\n%%EOF') })
+  await form.getByRole('button', { name: 'Import paper' }).click()
+  await expect(form.getByRole('alert')).toContainText('Enable OCR or upload a clearer PDF.')
+  await expect(file).toHaveValue(/photo\.pdf$/)
+  await expect(form.getByRole('button', { name: 'Import paper' })).toBeEnabled()
+  await form.getByRole('checkbox', { name: 'Enter the first question manually' }).check()
+  await form.getByLabel('Question text').fill('Explain FPGA design flow with a diagram.')
+  await form.getByLabel('Paper part').selectOption('B')
+  await form.getByLabel('Printed question number').fill('1')
+  await form.getByLabel('Printed subpart').fill('a')
+  await form.getByLabel('Printed course code').fill('CS101')
+  await form.getByRole('button', { name: 'Import paper' }).click()
+  await expect(page.getByRole('status')).toHaveText('Saved the first question from photo.pdf for review.')
+})
+
 test('question corrections retain the draft after a source-page error and clear a stale mapping', async ({ page }) => {
   await page.addInitScript(() => {
     localStorage.setItem('access_token', 'test-token')
     localStorage.setItem('user', JSON.stringify({ id: 'student', email: 'student@example.com', name: 'Student', role: 'student' }))
   })
-  let record = { ...firstQuestion, review_status: 'pending_review', source_resource_id: 'paper-1' }
+  let record = { ...firstQuestion, mapping_metadata: { ...firstQuestion.mapping_metadata, source_label_inferred: true }, review_status: 'pending_review', source_resource_id: 'paper-1' }
   const otherRecord = { ...record, id: 'question-2', question_number: '2', prompt: 'Describe the second question.' }
   await page.route('**/api/v1/courses', (route) => route.fulfill({ json: [courseFixture] }))
   await page.route('**/api/v1/exams/questions?*', (route) => route.fulfill({ json: [record, otherRecord] }))
@@ -323,6 +361,7 @@ test('question corrections retain the draft after a source-page error and clear 
 
   await page.goto('/exams?course_id=course-1')
   const question = page.locator('#question-question-1')
+  await expect(question.getByText('Confirm this reconstructed question number on the original paper before verification.')).toBeVisible()
   const other = page.locator('#question-question-2')
   await other.getByText('Review extracted question', { exact: true }).click()
   await other.getByLabel('Question text').fill('Retain this unfinished review.')

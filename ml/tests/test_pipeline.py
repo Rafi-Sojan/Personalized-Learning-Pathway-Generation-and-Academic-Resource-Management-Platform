@@ -95,6 +95,32 @@ Part A
     ]
 
 
+def test_question_parser_excludes_scrutiny_forms_and_inline_solution_mastheads() -> None:
+    """Exclude approval rows and answer pages while resuming at the next real exam."""
+    text = """[[PAGE 1]]
+CIE I Question Paper
+Part B
+1 a. Explain the scheme of evaluation used by the compiler. (4 marks)
+b) Compare the two phases. (6 marks)
+[[PAGE 2]]
+1 The question paper adequately covers the prescribed syllabus contents.
+2 The question paper is in line with the recommended pattern.
+SCRUTINY & EVALUATION OF CIE QUESTION PAPER
+[[PAGE 3]]
+Part B
+Sem III Semester CIE – I (Scheme & Solution)
+1 a. The procedure starts here.
+[[PAGE 4]]
+CIE II Question Paper
+Q.No Part A Marks BT CO
+1 Define lexical analysis. (2 marks)
+"""
+    rows = parse_question_records(text, part_a_is_quiz=True)
+    assert [(q.source_page, q.paper_part, q.question_number, q.subpart, q.marks) for q in rows] == [
+        (1, "B", "1", "a", 4), (1, "B", "1", "b", 6), (4, "A", "1", None, 2),
+    ]
+
+
 def test_question_parser_keeps_cross_page_continuations_with_the_first_source_page() -> None:
     """Join a question continued on the next page without moving its provenance."""
     text = """[[PAGE 1]]
@@ -110,6 +136,39 @@ for planning a study roadmap. (10 marks)
         ("2", 2, 5.0),
     ]
     assert records[0].prompt == "Explain the advantages of a dependency graph for planning a study roadmap."
+
+
+def test_question_parser_keeps_lettered_instructions_inside_a_shared_mark_row() -> None:
+    """Keep an internal list with its printed question until that row's marks are assigned."""
+    rows = parse_question_records("""[[PAGE 1]]
+PART B
+5a Design a program with these controls.
+a) Rotate with the mouse.
+b) Translate with the left and right arrow keys.
+c) Scale with the middle button. (10 marks)
+5b Explain the polygon clipping algorithm. (6 marks)
+""")
+    assert [(row.question_number, row.subpart, row.marks) for row in rows] == [("5", "a", 10), ("5", "b", 6)]
+    assert "Translate with the left and right arrow keys" in rows[0].prompt
+
+
+def test_ocr_option_keeps_missing_numbers_pending_and_reads_dated_see_title() -> None:
+    """Recognize damaged SEE header text and keep unanchored alternatives separate."""
+    rows = parse_question_records("""[[PAGE 1]]
+COLLEGE OF ENGINEERING
+ester GB. E. Regular Examinations Sept/Oct – 2024
+PART B
+3a Design a synchronous counter. (8 marks)
+OR |
+Design a four-bit shift register.
+b Describe the operating modes. (6 marks)
+5a Implement a binary multiplier. (8 marks)
+""", plain_pages={1})
+    assert [(row.question_number, row.subpart, row.assessment_type, row.marks) for row in rows] == [
+        ("3", "a", "see", 8), (None, None, "see", None), (None, "b", "see", 6), ("5", "a", "see", 8),
+    ]
+    assert all(row.source_page == 1 for row in rows)
+    assert [row.source_extraction_partial for row in rows] == [False, True, True, False]
 
 
 def test_question_parser_reads_rvce_table_mastheads_across_assessments() -> None:

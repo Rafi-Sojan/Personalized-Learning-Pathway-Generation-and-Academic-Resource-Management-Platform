@@ -254,7 +254,11 @@ def _course_demands(
             source_page=concept.source_page,
             unit_label=concept.unit_label,
             unit_sequence=concept.unit_sequence,
-            evidence=tuple(QuestionEvidence(question.exam_year, question.marks) for question in main_evidence.get(concept.id, [])),
+            evidence=tuple(
+                QuestionEvidence(question.exam_year, question.marks)
+                for question in main_evidence.get(concept.id, [])
+                if question.exam_year is not None
+            ),
         )
         for concept in concepts
     ]
@@ -271,8 +275,11 @@ def _course_demands(
         main_questions = main_evidence.get(concept.id, [])
         quiz_questions = quiz_evidence.get(concept.id, [])
         reasons = ["Prerequisites and syllabus unit order are satisfied", *decision.reasons]
-        if main_questions:
-            reasons.append(f"latest reviewed main question in {max(question.exam_year for question in main_questions)}")
+        dated_years = [question.exam_year for question in main_questions if question.exam_year is not None]
+        if dated_years:
+            reasons.append(f"latest dated reviewed main question in {max(dated_years)}")
+        if len(dated_years) < len(main_questions):
+            reasons.append(f"{len(main_questions) - len(dated_years)} reviewed main questions with no printed year")
         if quiz_questions:
             reasons.append(f"{len(quiz_questions)} reviewed Part-A retrieval questions")
         estimate = concept.estimated_minutes or (25 + concept.difficulty * 10)

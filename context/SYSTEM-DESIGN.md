@@ -28,6 +28,6 @@
 | A paper import adds no new rows or persistence fails | The transaction rolls back and the uncommitted private object is removed. |
 | A paper copy preserves the same serialized PDF pages | The course-scoped paper identity rejects the duplicate with HTTP `409`. |
 | A document-processing attempt fails or its lease expires | Durable state records a retryable or terminal failure according to the configured attempt limit. |
-| A persistent database needs schema changes | Use the Alembic history and a verified backup for the intended database. The current repository head is `0016_exam_pdf_page_identity`. |
+| A persistent database needs schema changes | Use the Alembic history and a verified backup for the intended database. The current repository head is `0017_nullable_exam_year`. |
 
 [Document processing service](../backend/app/services/document_processing.py) [Database design](../docs/database-design.md) [Operations runbook](../docs/operations.md)

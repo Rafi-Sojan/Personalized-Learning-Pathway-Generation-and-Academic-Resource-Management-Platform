@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 
 
 _PAGE_MARKER = re.compile(r"^\s*\[\[PAGE\s+(\d+)\]\]\s*$", re.IGNORECASE)
-_CODE_TOKEN = r"(?:\d{2}[A-Z]{2,4}\d{2,3}|[A-Z]{2,3}\d{3}[A-Z]{0,3})"
+_CODE_TOKEN = r"(?:\d{2}[A-Z]{2,4}\d{2,3}[A-Z]{0,3}|[A-Z]{2,3}\d{3}[A-Z]{0,3})"
 _COURSE_CODE_LINE = re.compile(rf"\bCOURSE\s+CODE\s*:?\s*({_CODE_TOKEN})\b", re.IGNORECASE)
 _COURSE_CODE_PREFIX = re.compile(r"\bCOURSE\s+CODE\s*:?", re.IGNORECASE)
 _PARENTHESIZED_CODE = re.compile(rf"\(({_CODE_TOKEN})\)", re.IGNORECASE)
@@ -175,7 +175,7 @@ def _course_codes_near_line(lines: list[str], index: int) -> tuple[str, ...]:
     code_region = _COURSE_CODE_PREFIX.split(joined, maxsplit=1)[-1]
     code_region = re.split(r"\b(?:CIE|Credits?|Semester|Category)\b", code_region, maxsplit=1, flags=re.I)[0]
     values: list[str] = []
-    for match in re.finditer(_CODE_TOKEN, code_region, re.I):
+    for match in re.finditer(rf"\b{_CODE_TOKEN}\b", code_region, re.I):
         code = re.sub(r"[^A-Z0-9]", "", match.group(0).upper())
         if code not in values:
             values.append(code)
@@ -228,10 +228,11 @@ def select_syllabus_course_section(text: str, course_code: str) -> str | None:
         if target not in codes:
             continue
         end = matches[match_index + 1][0] if match_index + 1 < len(matches) else len(lines)
-        page_marker = next((position for position in range(start - 1, -1, -1) if _PAGE_MARKER.match(lines[position])), start)
-        previous_course = next((position for position, _codes in reversed(matches) if position < start), None)
-        if previous_course is not None and previous_course > page_marker:
-            page_marker = start
+        page_marker = next((position for position in range(start - 1, -1, -1) if _PAGE_MARKER.match(lines[position])), None)
+        if page_marker is None:
+            return "\n".join(lines[start:end])
+        if match_index and matches[match_index - 1][0] > page_marker:
+            return "\n".join([lines[page_marker], *lines[start:end]])
         return "\n".join(lines[page_marker:end])
     return ""
 

@@ -160,5 +160,36 @@ PART B
         SimpleNamespace(extract_text=lambda **_: "PART B\n2b Explain elimination."),
     ]
     selected = select_question_paper_extraction(pages, plain, max_chars=5000, part_a_is_quiz=True)
-    assert selected.mode == "plain"
-    assert [row.subpart for row in selected.questions] == ["a"]
+    assert selected.mode == "layout_reconciled"
+    assert [row.subpart for row in selected.questions if row.source_page == 2] == ["a"]
+
+
+def test_layout_repairs_column_fragments_without_swallowing_printed_options() -> None:
+    """Replace a duplicate from the text stream and preserve rows in an ambiguous OR section."""
+    raw_page = "PART B\n1a Explain binary search.\n1a x = y + z\n2b Describe merge sort."
+    visual_page = "PART B\n1a Explain binary search.\n2b Describe merge sort."
+    first = SimpleNamespace(extract_text=lambda **_: visual_page)
+    second = SimpleNamespace(extract_text=lambda **_: visual_page.replace("2b", "OR\n2b"))
+    selected = select_question_paper_extraction(
+        [first, second], f"[[PAGE 1]]\n{raw_page}\n[[PAGE 2]]\n{raw_page}",
+        max_chars=5000, part_a_is_quiz=True,
+    )
+    assert selected.mode == "layout_reconciled"
+    assert [(q.source_page, q.question_number, q.subpart) for q in selected.questions] == [
+        (1, "1", "a"), (1, "2", "b"), (2, "1", "a"), (2, "1", "a"), (2, "2", "b"),
+    ]
+
+
+def test_layout_can_reconcile_a_page_with_distinct_printed_alternative_numbers() -> None:
+    """Require the visible left-column numbers on both sides of OR to survive."""
+    plain = """[[PAGE 1]]
+PART B
+3 a Prove the recurrence relation.
+3 a x = y
+4 a Describe the expansion.
+"""
+    layout = "PART B\n3   a   Prove the recurrence relation.\n        OR\n4   a   Describe the expansion."
+    pages = [SimpleNamespace(extract_text=lambda **_: layout)]
+    chosen = select_question_paper_extraction(pages, plain, max_chars=2000, part_a_is_quiz=True)
+    assert chosen.mode == "layout_reconciled"
+    assert [(row.question_number, row.subpart) for row in chosen.questions] == [("3", "a"), ("4", "a")]

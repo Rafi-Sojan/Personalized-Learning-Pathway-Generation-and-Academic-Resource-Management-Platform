@@ -78,7 +78,7 @@ export function SourceQuestionForm({ courseId, paperVersion, onAdded, onOpenPape
         setSaveError('')
       }}>
         <option value="">Select a paper</option>
-        {papers.map((paper) => <option value={paper.id} key={paper.id}>{paper.title} · {paper.source} · {paper.exam_year}</option>)}
+        {papers.map((paper) => <option value={paper.id} key={paper.id}>{paper.title} · {paper.source} · {paper.exam_year ?? 'Undated'}</option>)}
       </select></label>
       {hasSelectedPaper && <div><button className="secondary" type="button" onClick={() => void onOpenPaper(paperId, Number(page) || null)}>Open selected PDF{page ? ` · page ${page}` : ''}</button></div>}
     </div>}

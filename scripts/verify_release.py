@@ -103,6 +103,7 @@ REQUIRED_FILES = (
     "backend/migrations/versions/0014_course_aware_roadmaps.py",
     "backend/migrations/versions/0015_exam_source_identity.py",
     "backend/migrations/versions/0016_exam_pdf_page_identity.py",
+    "backend/migrations/versions/0017_nullable_exam_year.py",
     "backend/app/services/syllabus_service.py",
     "backend/tests/test_course_aware_roadmaps.py",
     "backend/tests/test_metrics_protection.py",
