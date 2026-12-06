@@ -130,6 +130,19 @@ class HistoricalExamQuestionResponse(BaseModel):
     review_status: str = "pending_review"
 
 
+class HistoricalExamFilters(BaseModel):
+    """Apply one validated filter contract to the archive and its analytics."""
+
+    course_id: str
+    year_from: int | None = Field(default=None, ge=1900, le=2100)
+    year_to: int | None = Field(default=None, ge=1900, le=2100)
+    search: str | None = Field(default=None, max_length=200)
+    assessment_type: Literal["quiz", "test", "see", "assignment", "lab", "practice", "unknown"] | None = None
+    question_format: Literal["objective", "short", "long", "numerical", "coding", "practical", "unknown"] | None = None
+    topic: str | None = Field(default=None, max_length=120)
+    unit_label: str | None = Field(default=None, min_length=1, max_length=64)
+
+
 class HistoricalExamRanking(BaseModel):
     concept_id: str
     concept_name: str

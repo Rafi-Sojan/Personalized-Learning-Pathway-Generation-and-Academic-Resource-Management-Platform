@@ -68,7 +68,7 @@ jobs:
       - name: Run mypy checks
         run: python -m mypy backend/app --ignore-missing-imports
 
-      - name: Verify roadmap and question identity migration lifecycle on SQLite
+      - name: Verify roadmap, question, and paper identity migrations on SQLite
         env:
           DATABASE_URL: sqlite:////tmp/learning-roadmap-migrations.db
         run: |

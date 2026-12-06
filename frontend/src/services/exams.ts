@@ -1,31 +1,34 @@
-import { api } from './api'
-import { apiBlob } from './api'
+import { api, apiBlob } from './api'
 import type { HistoricalFrequency, HistoricalQuestion, HistoricalRanking } from '../types'
 
-/** Load course questions with optional year and keyword filters. */
-export const getExamQuestions = (courseId: string, yearFrom?: number, yearTo?: number, search?: string, assessmentType?: string, questionFormat?: string, topic?: string) => {
-  const params = new URLSearchParams({ course_id: courseId })
-  if (yearFrom) params.set('year_from', String(yearFrom))
-  if (yearTo) params.set('year_to', String(yearTo))
-  if (search) params.set('search', search)
-  if (assessmentType) params.set('assessment_type', assessmentType)
-  if (questionFormat) params.set('question_format', questionFormat)
-  if (topic) params.set('topic', topic)
-  return api<HistoricalQuestion[]>(`/exams/questions?${params.toString()}`)
+type ExamFilters = {
+  year_from: string
+  year_to: string
+  search: string
+  assessment_type: string
+  question_format: string
+  topic: string
+  unit_label: string
 }
+
+/** Serialize exactly the same active filter scope for archive and analytics requests. */
+function examQuery(courseId: string, filters: ExamFilters) {
+  const params = new URLSearchParams({ course_id: courseId })
+  for (const [name, value] of Object.entries(filters)) {
+    if (value.trim()) params.set(name, value.trim())
+  }
+  return params.toString()
+}
+
+/** Load course questions in the selected archive scope. */
+export const getExamQuestions = (courseId: string, filters: ExamFilters) =>
+  api<HistoricalQuestion[]>(`/exams/questions?${examQuery(courseId, filters)}`)
+
 /** Load concept rankings derived from a course's historical question evidence. */
 export const getExamRankings = (courseId: string) => api<HistoricalRanking[]>(`/exams/rankings?course_id=${encodeURIComponent(courseId)}`)
 /** Load topic counts using the same active evidence filters as the question archive. */
-export const getExamFrequency = (courseId: string, yearFrom?: number, yearTo?: number, search?: string, assessmentType?: string, questionFormat?: string, topic?: string) => {
-  const params = new URLSearchParams({ course_id: courseId })
-  if (yearFrom) params.set('year_from', String(yearFrom))
-  if (yearTo) params.set('year_to', String(yearTo))
-  if (search) params.set('search', search)
-  if (assessmentType) params.set('assessment_type', assessmentType)
-  if (questionFormat) params.set('question_format', questionFormat)
-  if (topic) params.set('topic', topic)
-  return api<HistoricalFrequency>(`/exams/frequency?${params.toString()}`)
-}
+export const getExamFrequency = (courseId: string, filters: ExamFilters) =>
+  api<HistoricalFrequency>(`/exams/frequency?${examQuery(courseId, filters)}`)
 /** Import paper text and metadata for server-side question parsing. */
 export const importExamQuestions = (payload: { course_id: string; source: string; exam_year: number; text: string }) => api<HistoricalQuestion[]>('/exams/import', { method: 'POST', body: JSON.stringify(payload) })
 

@@ -249,15 +249,50 @@ test('question-frequency filters are sent to both the archive and frequency endp
   await filters.getByLabel('Topic', { exact: true }).fill('Python variables')
   await filters.getByLabel('Assessment type').selectOption('test')
   await filters.getByLabel('Question format').selectOption('long')
+  await filters.getByLabel('Syllabus unit').selectOption('I')
 
   const hasSharedFilters = (requests: URL[]) => requests.some((url) => (
     url.searchParams.get('search') === 'first subject'
     && url.searchParams.get('topic') === 'Python variables'
     && url.searchParams.get('assessment_type') === 'test'
     && url.searchParams.get('question_format') === 'long'
+    && url.searchParams.get('unit_label') === 'I'
   ))
   await expect.poll(() => hasSharedFilters(questionRequests) && hasSharedFilters(frequencyRequests)).toBe(true)
   await expect(page.getByText('These filters apply to both the searchable archive and the verified frequency evidence.')).toBeVisible()
+})
+
+test('repeat evidence opens its private PDF independently of the archive rows', async ({ page }) => {
+  await prepareSyllabusWorkspace(page)
+  // Test the URL sent to the popup without relying on the headless browser's PDF viewer.
+  await page.addInitScript(() => {
+    window.open = () => ({
+      location: { set href(value: string) { document.body.dataset.paperTarget = value } },
+      close() {},
+    } as unknown as Window)
+  })
+  const evidence = { id: 'older-row', year: 2024, source: 'CIE 1', source_document: 'older.pdf', source_resource_id: 'older-paper', source_page: 2, marks: 5 }
+  await page.route('**/api/v1/exams/questions?*', (route) => route.fulfill({ json: [firstQuestion] }))
+  await page.route('**/api/v1/exams/papers?*', (route) => route.fulfill({ json: [] }))
+  await page.route('**/api/v1/concepts?*', (route) => route.fulfill({ json: [firstConcept] }))
+  await page.route('**/api/v1/exams/frequency?*', (route) => route.fulfill({
+    json: { ...firstFrequency, repeated_questions: [{
+      prompt: 'Explain binary search trees.', question_count: 2,
+      year_counts: [{ year: 2024, count: 1 }, { year: 2025, count: 1 }],
+      supporting_questions: [evidence, { ...evidence, id: 'newer-row', year: 2025, source_resource_id: null }],
+    }] },
+  }))
+  await page.route('**/api/v1/exams/papers/older-paper', (route) => route.fulfill({
+    contentType: 'application/pdf', body: '%PDF-1.4\n%%EOF',
+  }))
+  await page.goto('/exams?course_id=course-1')
+  await expect(page.getByRole('heading', { name: 'Repeated question wording' })).toBeVisible()
+  const repeat = page.locator('article').filter({ hasText: 'Explain binary search trees.' })
+  await repeat.getByText('2 source occurrences').click()
+  const request = page.waitForRequest('**/api/v1/exams/papers/older-paper')
+  await repeat.getByRole('button', { name: 'Open source paper 2024 · older.pdf · p. 2' }).click()
+  expect((await request).headers()['authorization']).toBe('Bearer test-token')
+  await expect(page.locator('body')).toHaveAttribute('data-paper-target', /blob:.*#page=2$/)
 })
 
 test('question corrections retain the draft after a source-page error and clear a stale mapping', async ({ page }) => {

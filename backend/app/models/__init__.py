@@ -3,7 +3,7 @@ import json
 from typing import Optional
 from uuid import uuid4
 
-from sqlalchemy import Boolean, Date, DateTime, Float, ForeignKey, Integer, String, Text, UniqueConstraint
+from sqlalchemy import Boolean, Date, DateTime, Float, ForeignKey, Index, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base
@@ -144,6 +144,7 @@ class ConceptPrerequisite(Base):
 
 class Resource(Base):
     __tablename__ = "academic_resources"
+    __table_args__ = (Index("uq_academic_resources_course_exam_page_identity", "course_id", "exam_page_identity", unique=True),)
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
     course_id: Mapped[Optional[str]] = mapped_column(ForeignKey("courses.id"), index=True, nullable=True)
     concept_id: Mapped[Optional[str]] = mapped_column(ForeignKey("concepts.id"), index=True, nullable=True)
@@ -153,6 +154,7 @@ class Resource(Base):
     storage_key: Mapped[Optional[str]] = mapped_column(String(500), nullable=True)
     processed_key: Mapped[Optional[str]] = mapped_column(String(500), nullable=True)
     checksum: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
+    exam_page_identity: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
     duration_minutes: Mapped[int] = mapped_column(Integer, default=0)
     processing_status: Mapped[str] = mapped_column(String(32), default="ready")
     processing_attempts: Mapped[int] = mapped_column(Integer, default=0)

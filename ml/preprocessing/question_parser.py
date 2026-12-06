@@ -69,8 +69,10 @@ _FIGURE_CAPTION = re.compile(
 _IGNORED_SEPARATOR = re.compile(r"^\s*(?:OR|AND|TURN\s+OVER|P\.?T\.?O\.?)\s*$", re.IGNORECASE)
 _TABLE_INLINE_PART = re.compile(r"^(\d{1,3}\.\d{1,3}) {3,}(PART\s*[-–:]?\s*A)\s*$", re.IGNORECASE)
 _TABLE_MARKS = re.compile(
-    r" {2,}(\d{1,2}(?:\.\d+)?) +(?:L?[1-6]|[Il]) +(?:CO)?(?:[1-6](?:,[1-6])*|[Il])\s*$",
+    r" {2,}(\d{1,2}(?:\.\d+)?) +(L?[1-6]|[Il]) +((?:CO)?(?:[1-6](?:,[1-6])*|[Il]))\s*$",
 )
+_TABLE_NUMBERED_LINE = re.compile(r"^ {0,12}\d{1,3}(?:\.\d{1,3}|[a-h]|\([a-h]\))?[.)]? {2,}", re.IGNORECASE)
+_TABLE_SINGLE_MARK = re.compile(r" {4,}(\d{1,2}(?:\.\d+)?)\s*$")
 _TABLE_FOOTER = re.compile(
     r"^\s*(?:B\s*T\s*[-–]\s*Blooms\b|Marks\s+Distribution\b|"
     r"""[*"'“”\s]*ALL\s+THE\s+BEST[!*"'“”\s]*$)""",
@@ -78,6 +80,7 @@ _TABLE_FOOTER = re.compile(
 )
 _TABLE_DECIMAL_ROW = re.compile(r"^(?:\d{1,3} {2,})?\d{1,3}\.\d{1,3}(?: {2,}|\s*$)")
 _TABLE_OCR_FIRST_LABEL = re.compile(r"^[Il]([a-h](?:[.)])?)?(?= {2,}\S)")
+_TABLE_OCR_SECOND_SUBPART = re.compile(r"^(\d{1,3})\(6\) {2,}(\S.*)$")
 _TABLE_SUBPART_ROW = re.compile(r"^([a-hA-H]) {3,}(\S.*)$")
 _TABLE_DETACHED_SUBPART = re.compile(r"^( {0,8})(\d{1,3})([a-g])$", re.IGNORECASE)
 _TABLE_RIGHT_FRAGMENT = re.compile(r"(?:L?[0-9Il]{1,2})(?: +(?:L?[0-9Il]{1,2})){0,2}$")
@@ -241,17 +244,31 @@ def _clean_prompt_line(line: str, *, table_layout: bool = False) -> tuple[str, f
     return compact, None
 
 
-def _table_marks_column(page_lines: list[str], page_width: int) -> float | None:
-    """Locate a repeated marks column before treating numeric text as marks."""
-    positions = [
-        match.start(1)
+def _table_marks_columns(page_lines: list[str], page_width: int) -> tuple[float, float, float] | None:
+    """Locate repeated M/BT/CO columns before interpreting trailing numeric text as marks."""
+    matches = [
+        match
         for line in page_lines
         if (match := _TABLE_MARKS.search(line)) and match.start(1) >= page_width * 0.35
     ]
-    if len(positions) < 3:
+    if len(matches) < 3:
         return None
-    center = median(positions)
-    return center if sum(abs(position - center) <= page_width * 0.08 for position in positions) >= 3 else None
+    center = median(match.start(1) for match in matches)
+    stable = [match for match in matches if abs(match.start(1) - center) <= page_width * 0.08]
+    if len(stable) < 3:
+        return None
+    return center, median(match.start(2) for match in stable), median(match.start(3) for match in stable)
+
+
+def _aligned_single_mark(line: str, columns: tuple[float, float, float], page_width: int) -> re.Match[str] | None:
+    """Recover a lone M cell on an explicitly numbered CIE line with established columns."""
+    label = _TABLE_NUMBERED_LINE.match(line)
+    mark = _TABLE_SINGLE_MARK.search(line)
+    if label is None or mark is None or mark.start(1) < label.end():
+        return None
+    # Keep the mark strictly closer to M than to the neighboring BT column.
+    margin = min(page_width * 0.025, (columns[1] - columns[0]) / 2)
+    return mark if abs(mark.start(1) - columns[0]) < margin else None
 
 
 def _rejoin_detached_table_subparts(
@@ -324,7 +341,8 @@ def parse_question_records(
         if question_in_table and question_assessment == "see":
             # A printed SEE row has one M/BT/CO triplet. Extra triplets can
             # belong to a neighboring row displaced by the text layer.
-            current_marks = see_table_marks[0] if len(see_table_marks) == 1 else None
+            anchored_agreement = current_marks is not None and set(see_table_marks) == {current_marks}
+            current_marks = see_table_marks[0] if len(see_table_marks) == 1 or anchored_agreement else None
         if len(prompt) >= 4 and re.search(r"[A-Za-z]", prompt):
             kind = "quiz" if current_part == "A" and part_a_is_quiz else "main"
             records.append(
@@ -383,7 +401,7 @@ def parse_question_records(
         page_in_table = table_layout and page_number not in plain_pages
         page_lines = page_text.splitlines()
         page_width = max((len(line.rstrip()) for line in page_lines), default=0)
-        marks_column = _table_marks_column(page_lines, page_width) if page_in_table else None
+        marks_columns = _table_marks_columns(page_lines, page_width) if page_in_table else None
         for line_index, raw_line in enumerate(page_lines):
             table_marks = None
             if page_in_table:
@@ -391,9 +409,17 @@ def parse_question_records(
                     flush_question()
                     break
                 marks_match = _TABLE_MARKS.search(raw_line)
-                if marks_match and marks_column is not None and abs(marks_match.start(1) - marks_column) <= page_width * 0.08:
-                    table_marks = float(marks_match.group(1))
-                    raw_line = raw_line[:marks_match.start()]
+                if marks_match and marks_columns and marks_match.start(1) >= page_width * 0.35:
+                    aligned = [abs(marks_match.start(index) - column) <= page_width * 0.08 for index, column in enumerate(marks_columns, start=1)]
+                    # A skewed scan can displace the first cell while BT and CO remain aligned.
+                    if aligned[0] or (aligned[1] and aligned[2]):
+                        table_marks = float(marks_match.group(1))
+                        raw_line = raw_line[:marks_match.start()]
+                if marks_match is None and marks_columns and current_part in {"A", "B"} and current_assessment == "test":
+                    single_mark = _aligned_single_mark(raw_line, marks_columns, page_width)
+                    if single_mark:
+                        table_marks = float(single_mark.group(1))
+                        raw_line = raw_line[:single_mark.start()]
             part_label = _TABLE_INLINE_PART.fullmatch(raw_line.strip()) if page_in_table else None
             if part_label:
                 raw_line = part_label.group(2)
@@ -433,8 +459,8 @@ def parse_question_records(
                         if label_count >= 2:
                             break
                     decimal_quiz_labels = part_label is not None or label_count >= 2
-                if marks_column is not None and part == "B":
-                    _rejoin_detached_table_subparts(page_lines, page_width, marks_column, line_index)
+                if marks_columns and part == "B":
+                    _rejoin_detached_table_subparts(page_lines, page_width, marks_columns[0], line_index)
                 if part_label:
                     current_number = part_label.group(1)
                     question_page = current_page
@@ -466,7 +492,11 @@ def parse_question_records(
             start = _question_start(line, last_major_number, current_part, table_label=table_label)
             if start is None and table_label:
                 subpart_row = _TABLE_SUBPART_ROW.match(raw_line.lstrip())
-                if current_part == "B" and last_major_number and subpart_row:
+                misread_b = _TABLE_OCR_SECOND_SUBPART.match(raw_line.lstrip())
+                if marks_columns and current_part == "B" and current_subpart == "a" and misread_b and misread_b.group(1) == current_number:
+                    # Confirm the same major number and preceding subpart before treating OCR's `(6)` as `(b)`.
+                    start = _QuestionStart(misread_b.group(1), "b", misread_b.group(2))
+                elif current_part == "B" and last_major_number and subpart_row:
                     start = _QuestionStart(last_major_number, subpart_row.group(1).lower(), subpart_row.group(2))
                 elif table_marks is not None and current_part == "B" and re.fullmatch(r"\d{1,3}", line):
                     start = _QuestionStart(line, None, "")

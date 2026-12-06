@@ -23,7 +23,7 @@ The platform is a modular monolith with separately testable frontend, API, learn
 - The browser is an untrusted client and must not be trusted for identity, ownership, or scoring claims.
 - The API is the authorization boundary for all private data.
 - Uploaded documents are untrusted input and must remain outside public static paths.
-- Past-paper PDFs are parsed in memory; only normalized question records and source/year metadata are retained by the import endpoint.
+- Historical paper imports retain the original PDF in private storage alongside source-linked question records. The API streams the source to authorized reviewers.
 - Redis is an availability optimization, not the source of truth.
 - Derived ML and scoring results are recommendations and require validation before becoming authoritative records.
 - AI-provider credentials and generated website links are deferred and must not be placed in the browser bundle.

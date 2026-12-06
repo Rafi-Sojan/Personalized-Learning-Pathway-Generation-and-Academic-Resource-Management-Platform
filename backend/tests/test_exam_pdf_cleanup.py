@@ -15,9 +15,80 @@ from app.core.config import settings
 from app.db.session import SessionLocal
 from app.main import app
 from app.models import Resource
+from scripts.smoke_stack import check_syllabus, fixture_pdf, register_learner
 
 
 client = TestClient(app)
+
+
+@pytest.mark.parametrize("legacy_source", [False, True])
+def test_reexported_paper_is_duplicate_and_distinct_papers_still_count(legacy_source: bool) -> None:
+    """Reject PDF copies independent of metadata and retain real repeat evidence across exams."""
+    headers = register_learner(client)
+    course = client.post("/api/v1/courses", headers=headers, json={"code": "ARCH1", "title": "Archive test"})
+    assert course.status_code == 201
+    course_id = course.json()["id"]
+    concept_id = check_syllabus(client, headers, course_id, timeout=5)
+    shared = "1. Explain binary search trees. (5 marks)"
+    original = fixture_pdf("CIE 1 Question Paper", "PART B", shared)
+
+    def upload(filename: str, paper: bytes, year: int):
+        """Upload an independent source with deliberately uninformative form metadata."""
+        return client.post(
+            "/api/v1/exams/import-pdf", headers=headers, params={"course_id": course_id},
+            files={"file": (filename, paper, "application/pdf")},
+            data={"source": filename, "exam_year": year, "assessment_type": "unknown"},
+        )
+
+    first = upload("original.pdf", original, 2024)
+    assert first.status_code == 201, first.text
+    original_row = first.json()[0]
+    if legacy_source:
+        with SessionLocal() as db:
+            source = db.get(Resource, original_row["source_resource_id"])
+            assert source is not None
+            source.exam_page_identity = None
+            db.commit()
+
+    reexport = PdfWriter(clone_from=PdfReader(BytesIO(original)))
+    reexport.add_metadata({"/Title": "A renamed export"})
+    buffer = BytesIO()
+    reexport.write(buffer)
+    assert buffer.getvalue() != original
+    assert upload("renamed.pdf", buffer.getvalue(), 2024).status_code == 409
+
+    second = upload("see.pdf", fixture_pdf("Semester End Examination", "PART B", shared), 2025)
+    assert second.status_code == 201, second.text
+    second_row = second.json()[0]
+    third = upload("original.pdf", fixture_pdf("CIE 2 Question Paper", "PART B", shared), 2024)
+    assert third.status_code == 201, third.text
+    third_row = third.json()[0]
+    assert second_row["source_resource_id"] != original_row["source_resource_id"]
+    for row in (original_row, second_row, third_row):
+        review = client.post(
+            f"/api/v1/exams/questions/{row['id']}/review", headers=headers,
+            params={"status": "verified", "concept_id": concept_id},
+        )
+        assert review.status_code == 200, review.text
+
+    params = {"course_id": course_id, "unit_label": "I"}
+    frequency = client.get("/api/v1/exams/frequency", headers=headers, params=params).json()
+    assert frequency["topics"][0]["unit_label"] == "I"
+    assert frequency["topics"][0]["year_counts"] == [{"year": 2024, "count": 2}, {"year": 2025, "count": 1}]
+    repeat, = frequency["repeated_questions"]
+    assert repeat["question_count"] == 3
+    assert {(evidence["source_resource_id"], evidence["source_page"]) for evidence in repeat["supporting_questions"]} == {
+        (row["source_resource_id"], 1) for row in (original_row, second_row, third_row)
+    }
+    filters = {**params, "assessment_type": "see", "year_from": 2025}
+    archive = client.get("/api/v1/exams/questions", headers=headers, params=filters).json()
+    assert [question["id"] for question in archive] == [second_row["id"]]
+    frequency = client.get("/api/v1/exams/frequency", headers=headers, params=filters).json()
+    assert frequency["mapped_main_question_count"] == 1
+    assert frequency["repeated_questions"] == []
+    filters["unit_label"] = "II"
+    assert client.get("/api/v1/exams/questions", headers=headers, params=filters).json() == []
+    assert client.get("/api/v1/exams/frequency", headers=headers, params=filters).json()["question_count"] == 0
 
 
 def test_duplicate_pdf_import_removes_uncommitted_private_object(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -37,12 +108,15 @@ def test_duplicate_pdf_import_removes_uncommitted_private_object(monkeypatch: py
     monkeypatch.setattr(exams, "PdfReader", fake_reader)
     form = {"source": "CIE duplicate fixture", "exam_year": "2026", "assessment_type": "test", "question_format": "long", "part_a_is_quiz": "true"}
     files = {"file": ("cie.pdf", b"%PDF-1.7 synthetic", "application/pdf")}
+    earlier_papers = set(Path(settings.upload_dir).glob("exam-*.pdf"))
     first = client.post("/api/v1/exams/import-pdf", headers=headers, params={"course_id": course.json()["id"]}, data=form, files=files)
     assert first.status_code == 201, first.text
     before = set(Path(settings.upload_dir).glob("exam-*.pdf"))
-    assert len(before) == 1
+    assert len(before - earlier_papers) == 1
 
-    duplicate = client.post("/api/v1/exams/import-pdf", headers=headers, params={"course_id": course.json()["id"]}, data=form, files=files)
+    # Different bytes still yield the same printed rows, exercising cleanup after the object is written.
+    changed_bytes = {"file": ("cie.pdf", b"%PDF-1.7 additional synthetic data", "application/pdf")}
+    duplicate = client.post("/api/v1/exams/import-pdf", headers=headers, params={"course_id": course.json()["id"]}, data=form, files=changed_bytes)
     assert duplicate.status_code == 409
     after = set(Path(settings.upload_dir).glob("exam-*.pdf"))
     assert after == before

@@ -1,7 +1,7 @@
 # Test and Verification Specification
 
 **Document ID:** ILR-TST-001
-**Version:** 3.34
+**Version:** 3.36
 **Status:** Implementation-complete development baseline
 **Last reviewed:** 2026-12-06
 
@@ -292,6 +292,21 @@ The authenticated application shell and dashboard use the same decoder for brows
 - The Python suite passed 166 tests with the two explicitly separate container cases skipped. Ruff, mypy, and the release verifier passed. The frozen synthetic learning benchmark passed its mapping, matcher, abstention, and ranking thresholds.
 - Regression coverage verifies wrapped text on its actual starting page, a concept ID and completion state surviving a word-wrap repair, specific phrase matching, abstention across independent topics, and independent scoring of missing question rows and missing or ambiguous syllabus topics.
 - The paired MA211TC fixture used 39 annotated question identities and 42 candidates from the supplied syllabus. Exact suggestions increased from 4 to 11, incorrect suggestions decreased from 3 to 0, and 4 rows remained missing upstream. The isolated API reproduced the evaluator result while pending questions contributed zero frequency evidence. See `evaluation.md` §6.1 for the comparison and limits.
+
+### 2.40 RVCE question archive pilot added 2026-12-06
+
+- The local Python suite passed 170 tests. Real OCR and PostgreSQL/Redis were skipped in this pass. The frontend build and bundle budget passed, and 18 Chromium scenarios passed. The browser checks verify a shared unit filter and that repeat evidence requests the private PDF and opens it at the recorded page, independently of the archive's displayed rows.
+- PDF import regressions cover renamed metadata-only re-exports, originals imported before `0016`, preserved counts for two genuinely separate papers, and cleanup when distinct PDF bytes yield entirely duplicate question rows. API checks exercise shared year, CIE/SEE, and unit filters, verify the repeat counts, and confirm each occurrence identifies its source PDF and page.
+- The layout parser accepts a misread `(6)` label only after the same major number's `a` subpart in a positional Part B table with recognized mark columns. Aligned BT and CO cells can corroborate a displaced marks cell. A separate syllabus test confirms topic overflow returns HTTP `422` before recording a partial map.
+- A fresh SQLite database upgraded through `0016_exam_pdf_page_identity`, downgraded to `0013_matcher_evidence`, and upgraded to head. A seeded `0016` downgrade and re-upgrade preserved the original PDF checksum and storage key, the reviewed question, its marks, and its original row fingerprint. The supplied MA211TC syllabus book and paper packet were tested in a separate disposable API environment. The resulting facts and academic limits are recorded in [evaluation §6.2](evaluation.md#62-ma211tc-archive-pilot).
+
+### 2.41 Mark recovery and read-only archive review added 2026-12-06
+
+- The Python suite passed 172 tests with the real OCR runtime and PostgreSQL/Redis cases skipped. Ruff, mypy, and the release verifier passed.
+- Synthetic fixtures distinguish an M cell from a neighboring BT cell and verify that a parsed question still starts on its source page. The marks evaluator includes only unresolved rows in its review output and preserves blank reviewer decisions.
+- A pre-migration SQLite duplicate fixture detected a metadata-only re-export in the same course, preserved existing review statuses, and left the database byte-for-byte intact. A read-only check of the older local archive reviewed one historical PDF and found no duplicate group or legacy source issue.
+- The supplied packet's three missing rows were transcribed against their original PDF pages in a disposable API replay, and the 31 missing marks were supplied from the checksum-bound annotation. All 66 rows matched the annotated identities and marks and remained pending review. The frequency endpoint returned zero.
+- The optional CPU comparison used the pinned local MiniLM artifact. The original ranking and both pretrained ranking scopes used the same 35 eligible question/topic pairs for first-choice scoring. [Evaluation §6.3](evaluation.md#63-mark-recovery-and-offline-matcher-comparison)
 
 ## 3. Security-focused tests
 

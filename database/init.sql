@@ -62,6 +62,7 @@ CREATE TABLE IF NOT EXISTS academic_resources (
   storage_key TEXT,
   processed_key TEXT,
   checksum TEXT,
+  exam_page_identity TEXT,
   duration_minutes INTEGER NOT NULL DEFAULT 0,
   processing_status TEXT NOT NULL DEFAULT 'ready',
   processing_attempts INTEGER NOT NULL DEFAULT 0,
@@ -256,6 +257,7 @@ CREATE INDEX IF NOT EXISTS ix_concepts_parent_concept_id ON concepts(parent_conc
 CREATE INDEX IF NOT EXISTS ix_concept_prerequisites_status ON concept_prerequisites(status);
 CREATE INDEX IF NOT EXISTS ix_academic_resources_course_id ON academic_resources(course_id);
 CREATE INDEX IF NOT EXISTS ix_academic_resources_concept_id ON academic_resources(concept_id);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_academic_resources_course_exam_page_identity ON academic_resources(course_id, exam_page_identity);
 CREATE INDEX IF NOT EXISTS ix_syllabus_versions_course_id ON syllabus_versions(course_id);
 CREATE INDEX IF NOT EXISTS ix_syllabus_versions_roadmap_profile_status ON syllabus_versions(roadmap_profile_status);
 CREATE INDEX IF NOT EXISTS ix_syllabus_records_course_id ON syllabus_records(course_id);

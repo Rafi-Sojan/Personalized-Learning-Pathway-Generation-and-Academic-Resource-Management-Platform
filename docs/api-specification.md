@@ -1,7 +1,7 @@
 # API Specification
 
 **Document ID:** ILR-API-001
-**Version:** 3.8
+**Version:** 3.9
 **Status:** Implementation-complete development baseline
 **Last reviewed:** 2026-12-06
 
@@ -50,7 +50,7 @@ Successful responses use the route-specific JSON schema. Validation and authoriz
 | GET | `/rankings` | Yes | Read the authenticated learner's private aggregate mastery points without exposing other learners |
 | GET | `/rankings/concepts` | Yes | Rank owned concepts using native scoring when configured |
 | GET | `/metrics` | Optional bearer token; required in production | Prometheus-compatible request/status counters; set a distinct `METRICS_AUTH_TOKEN` and restrict deployment access |
-| GET | `/exams/questions` | Yes | Search course question records by year, prompt, topic, assessment type, and format |
+| GET | `/exams/questions` | Yes | Search course question records by verified syllabus unit, year, prompt, topic, assessment type, and format |
 | POST | `/exams/questions/{id}/review?status=...` | Yes | Record the decision and return the question. The optional JSON body corrects extracted fields. Query parameters still support assessment, format, difficulty, and mapping review. |
 | POST | `/exams/questions` | Instructor/admin | Create one historical exam question record |
 | POST | `/exams/import` | Yes, owned course | Import numbered text with structural section/assessment detection, course-code validation, and versioned reviewable matcher evidence |
@@ -59,7 +59,7 @@ Successful responses use the route-specific JSON schema. Validation and authoriz
 | GET | `/exams/papers?course_id={id}` | Yes, owned course | List retained PDF IDs, filenames, paper names, and exam years for the course |
 | GET | `/exams/papers/{resource_id}` | Yes, owned course | View a retained source paper PDF |
 | POST | `/exams/papers/{resource_id}/questions` | Yes, owned course | Transcribe a missing printed row on an existing source page and return it as pending review |
-| GET | `/exams/frequency?course_id={id}` | Yes, owned course | Summarize verified current-syllabus-mapped main-question counts with source references; accepts the same year, text, topic, assessment, and format filters as the archive, and reports unmapped main and quiz totals separately |
+| GET | `/exams/frequency?course_id={id}` | Yes, owned course | Return topic counts and repeated wording with source references in the same unit, year, text, topic, assessment, and format scope as the archive |
 | GET | `/exams/rankings` | Yes | Rank concepts using verified historical-question frequency and any human-rated difficulty |
 | GET/POST | `/admin/users` | Admin | List or create users with server-side roles |
 | GET | `/admin/processing` | Admin | Read bounded document-worker queue counts and oldest active job |
@@ -119,7 +119,9 @@ Existing plans retain their stored algorithm version.
 
 Historical-paper PDFs are retained as private `historical_exam_pdf` resources. The uploader supplies fallback assessment type, question format, and Part A quiz treatment. Strong printed CIE/SEE and Part headings override those fallbacks, while prompt wording is never used to infer assessment identity. Solution-page headings, repeated page decoration, and repeated same-Part continuation headings are excluded from prompts. A cross-page prompt retains the page and assessment observed when its number began. Imported question rows retain page, printed number, subpart, and marks where recognized and remain pending review. Digital or OCR text that exceeds the configured limit returns `413` before a source object or question row is committed. A printed course code that does not match the selected course causes a `422` response. Concept suggestions consider only verified concepts in the current syllabus version and are withheld when weak or ambiguous. Responses add `mapping_metadata`: decision status, matcher version, score margin, explanation, and bounded ranked candidates. `mapping_confidence` is a relevance score and may be present for an abstained row; it is not an approval or calibrated probability. Only verified, mapped main questions contribute to topic frequency and roadmap evidence. See `docs/syllabus-and-paper-ingestion.md` for workflow details and known extraction limits.
 
-`GET /exams/frequency` accepts the same optional `year_from`, `year_to`, `search`, `topic`, `assessment_type`, and `question_format` filters as `GET /exams/questions`. It returns `question_count`, `main_question_count`, `mapped_main_question_count`, `unmapped_main_question_count`, and `quiz_count` for that exact filtered evidence set. Each topic entry includes its concept ID/name, total and per-year counts, last-seen year, repeated-prompt count, documented marks, and supporting question/source coordinates. Unmapped verified rows are reported in the aggregate but never emitted as a synthetic topic. The question review endpoint accepts either `concept_id=<verified-current-syllabus-concept>` or `clear_concept=true`; a manual assignment records confidence `1.0` and `human-review` metadata.
+`GET /exams/frequency` accepts the same optional `unit_label`, `year_from`, `year_to`, `search`, `topic`, `assessment_type`, and `question_format` filters as `GET /exams/questions`. Use the exact syllabus unit label, such as `II`, and `assessment_type=test` for CIE or `assessment_type=see` for SEE. The unit filter requires a mapping to a verified concept in the selected unit. The response reports verified and mapped or unmapped totals for the filtered scope. Each topic includes its unit, counts by year, documented marks, and source evidence. `repeated_questions` lists identical wording from at least two verified main rows after Unicode and whitespace normalization. Each evidence entry includes the retained `source_resource_id` and `source_page` when available. The original per-topic `repeat_count` remains in the response.
+
+The PDF import route returns `409` for a duplicate original or an identical PDF page fingerprint within the course. The question review route accepts `concept_id=<verified-current-syllabus-concept>` or `clear_concept=true`. A manual assignment records confidence `1.0` and `human-review` metadata.
 
 The retained-paper list returns `id`, `title`, `source`, and `exam_year`. The source-question request requires `prompt`, one-based integer `source_page`, `question_number`, `question_kind`, and `assessment_type`. It accepts optional `paper_part`, `subpart`, and `marks`. The API inherits the subject, paper name, and year from the existing import. It returns `404` for an inaccessible paper, `422` for an invalid row or unreadable or out-of-range PDF page, and `409` when the same page, Part, number, and subpart already exist in that paper. The response is `201` with `review_status: "pending_review"`. Verification also checks for a conflicting verified location in the same retained paper.
 

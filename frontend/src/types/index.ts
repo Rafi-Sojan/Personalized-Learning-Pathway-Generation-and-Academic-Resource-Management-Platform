@@ -100,5 +100,40 @@ export type MappingCandidate = { concept_id: string; name?: string; score?: numb
 export type MappingMetadata = { status?: string; model_version?: string; margin?: number | null; explanation?: string; candidates?: MappingCandidate[] }
 export type HistoricalQuestion = { id: string; course_id: string; source: string; source_document: string; source_resource_id: string | null; exam_year: number; prompt: string; concept_id: string | null; topic_label: string; difficulty: number | null; paper_part: string | null; question_kind: 'quiz' | 'main'; question_number: string | null; subpart: string | null; marks: number | null; source_page: number | null; assessment_type: string; question_format: string; mapping_confidence: number | null; mapping_metadata: MappingMetadata; review_status: string }
 export type HistoricalRanking = { concept_id: string; concept_name: string; question_count: number; average_difficulty: number | null; score: number }
-export type HistoricalFrequency = { course_id: string; question_count: number; main_question_count: number; mapped_main_question_count: number; unmapped_main_question_count: number; quiz_count: number; year_from: number | null; year_to: number | null; topics: { topic_key: string; topic_name: string; question_count: number; repeat_count: number; last_seen: number; total_marks: number; supporting_questions: { id: string; year: number; source: string; source_document: string; source_page: number | null; marks: number | null }[]; year_counts: { year: number; count: number }[] }[] }
+export type HistoricalQuestionEvidence = {
+  id: string
+  year: number
+  source: string
+  source_document: string
+  source_resource_id: string | null
+  source_page: number | null
+  marks: number | null
+}
+
+type HistoricalOccurrences = {
+  question_count: number
+  year_counts: { year: number; count: number }[]
+  supporting_questions: HistoricalQuestionEvidence[]
+}
+
+export type HistoricalFrequency = {
+  course_id: string
+  question_count: number
+  main_question_count: number
+  mapped_main_question_count: number
+  unmapped_main_question_count: number
+  quiz_count: number
+  year_from: number | null
+  year_to: number | null
+  unit_label?: string | null
+  topics: (HistoricalOccurrences & {
+    topic_key: string
+    topic_name: string
+    unit_label?: string | null
+    repeat_count: number
+    last_seen: number
+    total_marks: number
+  })[]
+  repeated_questions?: (HistoricalOccurrences & { prompt: string })[]
+}
 export type ManagedUser = User & { created_at?: string }

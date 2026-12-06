@@ -1,7 +1,7 @@
 # Database Design Specification
 
 **Document ID:** ILR-DB-001
-**Version:** 3.0
+**Version:** 3.1
 **Status:** Implementation-complete development baseline
 **Last reviewed:** 2026-11-25
 
@@ -33,6 +33,7 @@ Users own courses. A course may carry an RVCE `program_code`, `scheme_year`, and
 - Concepts with no `syllabus_version_id` are legacy or manually created records; syllabus maps, roadmap generation, and inferred past-paper attribution use only concepts with source syllabus provenance.
 - Matcher metadata shall contain bounded decision evidence and candidate identifiers without duplicating question prompt text. It cannot bypass `pending_review` or create frequency evidence on its own.
 - Migration `0015_exam_source_identity` indexes a nullable question-import fingerprint. New imports set it. Legacy rows retain the exact-match import check until a correction captures their pre-edit identity. The fingerprint stays stable through subsequent edits. Downgrading removes the fingerprint index and values and retains the corrected question data.
+- Migration `0016_exam_pdf_page_identity` adds a nullable fingerprint to `academic_resources` and a unique index on `(course_id, exam_page_identity)`. It prevents two identical page identities from being committed for one course, including concurrent imports. Downgrading removes that fingerprint and index and retains the original resource and question rows.
 - `BE-UNMAPPED` RVCE first-year rows are excluded from learner catalog and enrollment queries. An administrator must map the record to an RVCE program before approval; duplicate branch identities are rejected.
 - Account deletion removes plan children, progress and attempts, historical questions, syllabus records, mappings, prerequisites, resources, concepts, syllabus versions, courses, audit actor rows, and the user in dependency-safe order. Surviving mapping reviews by the deleted user are anonymized.
 

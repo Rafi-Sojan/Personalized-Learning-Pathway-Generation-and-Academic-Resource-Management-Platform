@@ -1,7 +1,7 @@
 # Deployment and Release Specification
 
 **Document ID:** ILR-REL-001
-**Version:** 2.11
+**Version:** 2.12
 **Status:** Implementation-complete development baseline
 **Last reviewed:** 2026-12-06
 
@@ -34,7 +34,7 @@ The following checks are required before a release is approved:
 1. Backend tests, lint, type checks, and dependency audit pass.
 2. Frontend lockfile installation and production build pass.
 3. C++ tests pass using the supported compiler/toolchain.
-4. Database migrations apply cleanly to an empty database and are reversible or have a documented forward-only recovery plan. The backend and release workflows exercise the SQLite path through `0015_exam_source_identity` and back to `0013` before re-upgrade. The PostgreSQL integration and Compose workflows verify application and service startup.
+4. Database migrations apply cleanly to an empty database and are reversible or have a documented forward-only recovery plan. The backend and release workflows exercise the SQLite path through `0016_exam_pdf_page_identity` and back to `0013` before re-upgrade. The PostgreSQL integration and Compose workflows verify application and service startup.
 5. API authentication, ownership, upload validation, and rate limiting are tested.
 6. Container images are scanned and an SBOM is produced by the security workflow.
 7. Secrets, demo accounts, default credentials, and development fallbacks are removed or overridden.

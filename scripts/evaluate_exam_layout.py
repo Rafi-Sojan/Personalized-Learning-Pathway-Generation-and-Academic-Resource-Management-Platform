@@ -7,6 +7,7 @@ import hashlib
 import json
 import sys
 from collections import Counter, defaultdict
+from collections.abc import Callable
 from pathlib import Path
 
 from pypdf import PdfReader
@@ -25,6 +26,7 @@ from app.services.syllabus_service import (  # noqa: E402
 )
 from ml.concept_mapping.concept_identity import SourceConceptIdentity, source_concept_identity  # noqa: E402
 from ml.concept_mapping.semantic_matcher import ConceptDocument, ConceptMatcher, MATCHER_VERSION  # noqa: E402
+from ml.evaluation.offline_reranker import OfflineTopicReranker  # noqa: E402
 from ml.preprocessing.exam_pdf import (  # noqa: E402
     QuestionPaperExtraction,
     extract_layout_text,
@@ -122,7 +124,10 @@ def score_identities(expected: list[QuestionIdentity], questions: list[ParsedQue
     }
 
 
-def score_marks(expected: AnnotatedMarks, questions: list[ParsedQuestion]) -> dict[str, int]:
+def score_marks(
+    expected: AnnotatedMarks, questions: list[ParsedQuestion],
+    *, review_items: list[dict[str, object]] | None = None,
+) -> dict[str, int]:
     """Score printed values only where the corresponding source row can be identified."""
     predictions: dict[QuestionIdentity, list[float | None]] = {}
     for question in questions:
@@ -151,6 +156,19 @@ def score_marks(expected: AnnotatedMarks, questions: list[ParsedQuestion]) -> di
         else:
             outcome = "exact_marks" if candidates[0] == value else "wrong_marks"
         counts[outcome] += 1
+        if review_items is not None and outcome not in {"exact_marks", "correct_blanks"}:
+            page, part, number, subpart, assessment = identity
+            review_items.append({
+                "source_page": page,
+                "paper_part": part,
+                "question_number": number,
+                "subpart": subpart,
+                "assessment_type": assessment,
+                "reason": outcome,
+                "annotated_marks": value,
+                "parsed_marks": candidates,
+                "reviewer_decision": None,
+            })
     return counts
 
 
@@ -168,8 +186,9 @@ def score_topic_mapping(
     expected: dict[QuestionIdentity, SourceConceptIdentity | None],
     syllabus_topics: list[SyllabusTopic],
     parsed: list[ParsedQuestion],
+    *, reranker: Callable[[str, list[ConceptDocument]], list[float]] | None = None,
 ) -> dict[str, object]:
-    """Distinguish missing paper rows and missing syllabus candidates from matcher decisions."""
+    """Separate extraction, shortlist coverage, and final topic decisions."""
     corpus: list[ConceptDocument] = []
     source_ids: dict[SourceConceptIdentity, str] = {}
     ids_by_unit_name: dict[tuple[str, str], list[str]] = defaultdict(list)
@@ -196,6 +215,13 @@ def score_topic_mapping(
         "missed_mapping": 0,
     }
     rows = []
+    rankable_rows = 0
+    top_five_hits = 0
+    lexical_first_hits = 0
+    reranked_first_hits = 0
+    reranked_corpus_first_hits = 0
+    reranked_corpus_top_five_hits = 0
+    nonempty_shortlists = 0
     for identity, concept in expected.items():
         found = question_rows[identity]
         matching_ids = []
@@ -206,6 +232,7 @@ def score_topic_mapping(
             else:
                 matching_ids = ids_by_unit_name[concept.unit, concept.name]
         decision = None
+        expected_rank = None
         if not found:
             outcome = "missing_question"
         elif len(found) > 1:
@@ -216,6 +243,26 @@ def score_topic_mapping(
             outcome = "ambiguous_concept"
         else:
             decision = matcher.match(found[0].prompt)
+            if matching_ids:
+                rankable_rows += 1
+                expected_rank = next((
+                    rank for rank, candidate in enumerate(decision.candidates[:5], start=1)
+                    if candidate.concept_id == matching_ids[0]
+                ), None)
+                top_five_hits += int(expected_rank is not None)
+                lexical_first_hits += int(expected_rank == 1)
+                if reranker is not None:
+                    scores = reranker(found[0].prompt, corpus)
+                    if len(scores) != len(corpus):
+                        raise ValueError("Reranker returned the wrong number of scores")
+                    shortlist = [int(candidate.concept_id) for candidate in decision.candidates[:5]]
+                    expected_index = int(matching_ids[0])
+                    if shortlist:
+                        nonempty_shortlists += 1
+                        reranked_first_hits += int(max(shortlist, key=scores.__getitem__) == expected_index)
+                    best_in_corpus = sorted(range(len(corpus)), key=scores.__getitem__, reverse=True)[:5]
+                    reranked_corpus_first_hits += int(best_in_corpus[0] == expected_index)
+                    reranked_corpus_top_five_hits += int(expected_index in best_in_corpus)
             if decision.concept_id is None:
                 outcome = "correct_abstention" if concept is None else "missed_mapping"
             else:
@@ -226,9 +273,10 @@ def score_topic_mapping(
             "outcome": outcome,
             "matcher_status": decision.status if decision else None,
             "predicted_topic": decision.label if decision and decision.concept_id is not None else None,
+            "expected_rank_at_5": expected_rank,
         })
     accepted = counts["correct_mapping"] + counts["incorrect_mapping"]
-    return {
+    report: dict[str, object] = {
         "model_version": MATCHER_VERSION,
         "candidate_count": len(corpus),
         "annotated_questions": len(expected),
@@ -237,12 +285,29 @@ def score_topic_mapping(
         "counts": counts,
         "evaluated_match_precision": counts["correct_mapping"] / accepted if accepted else None,
         "end_to_end_match_recall": counts["correct_mapping"] / expected_mapped if expected_mapped else None,
+        "shortlist_at_5": {
+            "eligible_rows": rankable_rows,
+            "hits": top_five_hits,
+            "eligible_recall": top_five_hits / rankable_rows if rankable_rows else None,
+            "end_to_end_recall": top_five_hits / expected_mapped if expected_mapped else None,
+        },
         "questions": rows,
     }
+    if reranker is not None:
+        report["reranker_experiment"] = {
+            "eligible_rows": rankable_rows,
+            "lexical_shortlists_with_candidates": nonempty_shortlists,
+            "lexical_top_one_correct": lexical_first_hits,
+            "reranked_shortlist_top_one_correct": reranked_first_hits,
+            "reranked_corpus_top_one_correct": reranked_corpus_first_hits,
+            "reranked_corpus_top_five_hits": reranked_corpus_top_five_hits,
+        }
+    return report
 
 
 def evaluate_source_topics(
     annotation: Path, syllabus: Path, identities: list[QuestionIdentity], paper: QuestionPaperExtraction,
+    *, reranker: Callable[[str, list[ConceptDocument]], list[float]] | None = None,
 ) -> dict[str, object]:
     """Bind topic annotations to a syllabus copy and use its course-scoped extraction as the candidate inventory."""
     data = json.loads(annotation.read_text(encoding="utf-8"))
@@ -280,7 +345,7 @@ def evaluate_source_topics(
         expected[identity] = source_concept_identity(source["name"], source["unit_label"], source.get("parent_label"))
     if not expected:
         raise ValueError("Topic annotation requires at least one expected_topic")
-    return {"course_code": code, **score_topic_mapping(expected, extract_syllabus_topics(section), paper.questions)}
+    return {"course_code": code, **score_topic_mapping(expected, extract_syllabus_topics(section), paper.questions, reranker=reranker)}
 
 
 def main() -> int:
@@ -289,7 +354,11 @@ def main() -> int:
     parser.add_argument("paper", type=Path)
     parser.add_argument("annotation", type=Path)
     parser.add_argument("--syllabus", type=Path, help="Run a source-bound topic comparison using this syllabus PDF")
+    parser.add_argument("--reranker-dir", type=Path, help="Compare a local ONNX cross-encoder and tokenizer with the lexical baseline")
+    parser.add_argument("--mark-review-output", type=Path, help="Create a private JSON checklist of unresolved marks and source rows")
     args = parser.parse_args()
+    if args.reranker_dir and not args.syllabus:
+        parser.error("--reranker-dir requires --syllabus and topic annotations")
 
     try:
         expected, marks = load_annotation(args.annotation, args.paper)
@@ -306,7 +375,21 @@ def main() -> int:
             "selected": {"mode": selected.mode, **score_extraction(expected, marks, selected.questions)},
         }
         if args.syllabus:
-            results["topic_mapping"] = evaluate_source_topics(args.annotation, args.syllabus, expected, selected)
+            reranker = OfflineTopicReranker(args.reranker_dir) if args.reranker_dir else None
+            mapping = evaluate_source_topics(args.annotation, args.syllabus, expected, selected, reranker=reranker)
+            if reranker:
+                mapping["reranker_artifacts"] = {"model_sha256": reranker.model_sha256, "tokenizer_sha256": reranker.tokenizer_sha256}
+            results["topic_mapping"] = mapping
+        if args.mark_review_output:
+            if not marks:
+                raise ValueError("--mark-review-output requires printed mark annotations")
+            review_items: list[dict[str, object]] = []
+            score_marks(marks, selected.questions, review_items=review_items)
+            with args.paper.open("rb") as stream:
+                checksum = hashlib.file_digest(stream, "sha256").hexdigest()
+            review = {"paper_sha256": checksum, "extraction_mode": selected.mode, "rows": review_items}
+            with args.mark_review_output.open("x", encoding="utf-8") as stream:
+                stream.write(json.dumps(review, indent=2) + "\n")
     except (OSError, ValueError, PdfReadError) as exc:
         parser.exit(2, f"Exam layout evaluation failed: {exc}\n")
     print(json.dumps(results, indent=2))

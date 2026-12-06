@@ -6,8 +6,10 @@ import re
 from collections import defaultdict
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from hashlib import sha256
+from io import BytesIO
 
-from pypdf import PageObject
+from pypdf import PageObject, PdfReader, PdfWriter
 from pypdf.errors import PdfReadError
 
 from ml.preprocessing.question_parser import ParsedQuestion, parse_question_records
@@ -38,6 +40,23 @@ def question_paper_has_text(text: str) -> bool:
 def mark_exam_page(number: int, body: str) -> str:
     """Serialize a physical PDF page without interpreting marker-like source text as coordinates."""
     return f"[[PAGE {number}]]\n" + _SOURCE_PAGE_MARKER.sub(r"[PAGE \1]", body)
+
+
+def exam_pdf_page_identity(data: bytes) -> str | None:
+    """Fingerprint serialized PDF pages, including their graphics, without document metadata."""
+    try:
+        reader = PdfReader(BytesIO(data), strict=False)
+        if reader.is_encrypted or not reader.pages:
+            return None
+        writer = PdfWriter()
+        for page in reader.pages:
+            writer.add_page(page)
+        output = BytesIO()
+        writer.write(output)
+    except (PdfReadError, OSError, ValueError, TypeError, KeyError, RecursionError):
+        # The raw checksum still protects papers that the PDF writer cannot copy.
+        return None
+    return sha256(output.getbuffer()).hexdigest()
 
 
 def extract_layout_text(

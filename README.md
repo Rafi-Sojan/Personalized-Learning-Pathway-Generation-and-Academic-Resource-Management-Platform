@@ -156,7 +156,7 @@ python scripts/verify_release.py
 python scripts/load_test.py --url http://localhost:8000/health/ready --requests 100 --workers 10
 ```
 
-The local CPython 3.12 verification includes the backend and ML suite, lint and type checks, and SQLite migration checks through `0015_exam_source_identity`. Install dependencies and run `alembic -c backend/alembic.ini upgrade head` before starting the updated API on an existing database. See `docs/testing.md` for verification scope and `docs/remaining-targets.md` for outstanding service and academic checks.
+The local CPython 3.12 verification includes the backend and ML suite, lint and type checks, and SQLite migration checks through `0016_exam_pdf_page_identity`. Install dependencies and run `alembic -c backend/alembic.ini upgrade head` before starting the updated API on an existing database. See `docs/testing.md` for verification scope and `docs/remaining-targets.md` for outstanding service and academic checks.
 
 RVCE course extraction reads the source PDFs in place, verifies their SHA-256 fingerprints, and writes pending-review candidates plus conflicts under `database/`. Set `RVCE_SYLLABUS_DIR` to the supplied syllabus directory and run `make extract-rvce` to regenerate and validate the files. After the backend is running and an administrator is logged in, submit candidates with `python scripts/import_rvce_candidates.py --token <admin-token>`. Imported candidates stay hidden from learners until an administrator approves them. First-year candidates are labeled `BE-UNMAPPED` and remain unavailable for branch enrollment until reviewed.
 

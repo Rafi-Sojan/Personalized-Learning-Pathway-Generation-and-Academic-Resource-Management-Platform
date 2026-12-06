@@ -28,11 +28,13 @@ main { max-width: 1240px; padding: 54px 5.2vw 70px; margin: auto; }.eyebrow { co
 .exam-frequency-list { display: grid; gap: 16px; }
 .exam-frequency-row { padding: 16px 0; border-bottom: 1px solid var(--line); }
 .exam-frequency-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; }
-.exam-frequency-heading span, .exam-year-list, .exam-repeat-count { color: var(--muted); font-size: 12px; }
+.exam-frequency-heading span, .exam-year-list { color: var(--muted); font-size: 12px; }
 .exam-frequency-track { height: 8px; margin: 10px 0; overflow: hidden; border-radius: 8px; background: #edf1ee; }
 .exam-frequency-track i { display: block; height: 100%; border-radius: inherit; background: var(--accent); }
 .exam-year-list { display: flex; flex-wrap: wrap; gap: 8px 14px; }
-.exam-repeat-count { display: block; margin-top: 8px; color: var(--accent); }
+.exam-frequency-row details { margin-top: 10px; }
+.exam-frequency-row summary { cursor: pointer; }
+.exam-evidence-list { display: flex; flex-wrap: wrap; gap: 8px; padding: 0; list-style: none; }
 .inline-select { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 12px; }
 .inline-select select { max-width: 260px; border: 1px solid var(--line); border-radius: 5px; padding: 8px; background: white; color: var(--ink); }
 @media (max-width: 560px) { .exam-frequency-heading { align-items: flex-start; flex-direction: column; gap: 5px; }.inline-select { align-items: flex-start; flex-direction: column; }.inline-select select { max-width: none; width: 100%; } }

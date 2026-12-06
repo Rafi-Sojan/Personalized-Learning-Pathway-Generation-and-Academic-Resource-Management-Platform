@@ -1,8 +1,24 @@
 # Verification and Acceptance Checklist
 
-**Handoff reference · Version 1.0 · 2026-12-06**
+**Handoff reference · Version 1.2 · 2026-12-06**
 
 Checked items record evidence observed in the local development pass. Open items require evidence for the named candidate or an accountable owner. [Completion and acceptance register](../docs/remaining-targets.md)
+
+## MA211TC question archive
+
+Use the [PYQ Heaven archive](https://pyqheaven.in/) and [Stats](https://pyqheaven.in/stats) as functional references. Use the RVCE syllabus and paper copies as the source of subject, unit, topic, and question evidence.
+
+- [x] Measure the supplied MA211TC packet against the printed annotations. The latest parser matched 63 of 66 question identities and 32 of 66 printed marks, with zero wrong marks in this comparison. [Evaluation record](../docs/evaluation.md#63-mark-recovery-and-offline-matcher-comparison)
+- [x] Surface syllabus topic overflow before persisting an incomplete map or generating a roadmap from it. [Testing specification](../docs/testing.md#240-rvce-question-archive-pilot-added-2026-12-06)
+- [x] Reject metadata-only re-exports with identical serialized PDF pages. Verify that separate papers with repeated wording remain distinct and keep their sources. [Ingestion specification](../docs/syllabus-and-paper-ingestion.md#4-historical-question-paper-processing)
+- [x] Filter the archive and analytics by verified syllabus unit, year, and CIE or SEE. Both views use the same filter scope. [API specification](../docs/api-specification.md)
+- [x] Show topic frequency and repeated wording separately. Trace each count to a reviewed question and its source paper when available. [Testing specification](../docs/testing.md#240-rvce-question-archive-pilot-added-2026-12-06)
+- [x] Run the MA211TC workflow from syllabus upload through review, question frequency, and roadmap generation. The local API produced 42 concepts in five units and a persisted SEE plan. [Evaluation record](../docs/evaluation.md#62-ma211tc-archive-pilot)
+- [x] Run a read-only duplicate audit on the local archive. It checked one retained PDF and found zero duplicate groups. Validate metadata-only copies and questionnaire review counts with a synthetic pre-migration database. [Operations runbook](../docs/operations.md#historical-paper-duplicate-review)
+- [x] Compare a pretrained MiniLM cross-encoder with the lexical matcher on the MA211TC development sample. The existing ranking had 23 correct first choices in 35 eligible rows. MiniLM had 20 with the lexical shortlist and 19 across all topics. Keep the current matcher in production based on this comparison. [Evaluation record](../docs/evaluation.md#63-mark-recovery-and-offline-matcher-comparison)
+- [x] Replay the three missing question transcriptions and 31 mark corrections in a disposable archive. All 66 annotated identities and marks were present, with zero pending rows contributing to frequency. [Evaluation record](../docs/evaluation.md#63-mark-recovery-and-offline-matcher-comparison)
+- [ ] Have a reviewer verify the 34 flagged MA211TC corrections and confirm prompt and source fidelity on additional authorized papers. Use the checksum-bound review export to locate each item in the original paper.
+- [ ] Compare retrieval and reranking on independently reviewed RVCE papers. Hold out whole papers and track retrieval coverage, incorrect suggestions, and abstention before changing the learner matcher. [Evaluation record](../docs/evaluation.md#63-mark-recovery-and-offline-matcher-comparison)
 
 ## Local evidence recorded
 

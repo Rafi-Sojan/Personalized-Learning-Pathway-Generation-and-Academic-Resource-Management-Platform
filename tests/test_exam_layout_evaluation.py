@@ -47,7 +47,8 @@ def test_mark_metric_distinguishes_identity_and_value_failures() -> None:
         ParsedQuestion("Example question", "B", "main", str(number), marks=marks, source_page=1, assessment_type="test")
         for number, marks in [(1, 0), (2, None), (3, 5), (4, None), (6, 9), (6, 9), (7, 2)]
     ]
-    assert score_marks(expected, predictions) == {
+    review_items: list[dict[str, object]] = []
+    assert score_marks(expected, predictions, review_items=review_items) == {
         "annotated_rows": 7,
         "expected_marks": 5,
         "exact_marks": 1,
@@ -57,6 +58,10 @@ def test_mark_metric_distinguishes_identity_and_value_failures() -> None:
         "missing_rows": 1,
         "duplicate_rows": 1,
     }
+    assert [(row["question_number"], row["reason"], row["reviewer_decision"]) for row in review_items] == [
+        ("3", "wrong_marks", None), ("4", "missing_marks", None), ("5", "missing_rows", None),
+        ("6", "duplicate_rows", None), ("7", "wrong_marks", None),
+    ]
 
 
 def test_mark_annotations_keep_unreviewed_fields_distinct_from_printed_blanks(tmp_path: Path) -> None:
@@ -116,6 +121,14 @@ def test_topic_metric_reports_upstream_loss_without_counting_it_as_abstention() 
     }
     assert report["evaluated_match_precision"] == 1.0
     assert report["end_to_end_match_recall"] == 0.2
+    assert report["shortlist_at_5"] == {"eligible_rows": 1, "hits": 1, "eligible_recall": 1.0, "end_to_end_recall": 0.2}
+
+    comparison = score_topic_mapping(expected, candidates, rows, reranker=lambda prompt, topics: [0.0, 1.0, 0.0])
+    assert comparison["reranker_experiment"] == {
+        "eligible_rows": 1, "lexical_shortlists_with_candidates": 1, "lexical_top_one_correct": 1,
+        "reranked_shortlist_top_one_correct": 1, "reranked_corpus_top_one_correct": 0,
+        "reranked_corpus_top_five_hits": 1,
+    }
 
 
 def test_layout_fallback_preserves_classified_rows_on_intact_pages() -> None:

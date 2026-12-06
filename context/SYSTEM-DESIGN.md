@@ -12,7 +12,7 @@
 
 1. The paper importer parses digital text, positional layout, and optional selective OCR within the configured limits. It records printed Part, number, subpart, page, and marks when available. Part A is quiz material and Part B is main-question material when established by the source or uploader.
 2. The v4 matcher proposes verified current-syllabus topics and records ranked evidence. It abstains when the evidence is weak, the margin is too small, or distinct competing exact topics are present. Imported rows begin in `pending_review`. Reviewers can correct fields and transcribe a missing printed row against its retained source. Migration `0015_exam_source_identity` preserves the original import fingerprint during corrections.
-3. Frequency applies the same year, text, topic, assessment, and format filters as the archive. Verified mapped main questions contribute to per-topic counts. Verified unmapped main questions appear in a separate total. Pending and rejected rows contribute zero frequency evidence. [Evaluation record](../docs/evaluation.md) [API specification](../docs/api-specification.md)
+3. Frequency and repeated wording apply the same syllabus unit, year, text, topic, assessment, and format filters as the archive. Verified mapped main questions contribute to topic counts. Repeated wording uses verified main rows with the same normalized prompt. Both views carry the retained PDF identity and page. Pending and rejected rows contribute zero frequency evidence. [Evaluation record](../docs/evaluation.md) [API specification](../docs/api-specification.md)
 
 ## Roadmap rules
 
@@ -26,7 +26,8 @@
 |---|---|
 | Extraction exceeds a bound or OCR fails | The operation surfaces an error. Paper import validates extraction before storing the source and rows. |
 | A paper import adds no new rows or persistence fails | The transaction rolls back and the uncommitted private object is removed. |
+| A paper copy preserves the same serialized PDF pages | The course-scoped paper identity rejects the duplicate with HTTP `409`. |
 | A document-processing attempt fails or its lease expires | Durable state records a retryable or terminal failure according to the configured attempt limit. |
-| A persistent database needs schema changes | Use the Alembic history and a verified backup for the intended database. The current repository head is `0015_exam_source_identity`. |
+| A persistent database needs schema changes | Use the Alembic history and a verified backup for the intended database. The current repository head is `0016_exam_pdf_page_identity`. |
 
 [Document processing service](../backend/app/services/document_processing.py) [Database design](../docs/database-design.md) [Operations runbook](../docs/operations.md)

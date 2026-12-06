@@ -1,5 +1,7 @@
 import pytest
+from fastapi.testclient import TestClient
 
+from app.main import app
 from app.services.syllabus_service import (
     extract_course_profile,
     extract_declared_course_codes,
@@ -8,6 +10,7 @@ from app.services.syllabus_service import (
     extract_syllabus_topics,
     select_syllabus_course_section,
 )
+from scripts.smoke_stack import fixture_pdf, register_learner
 
 
 def test_syllabus_topic_extraction_retains_unit_and_page() -> None:
@@ -17,6 +20,27 @@ def test_syllabus_topic_extraction_retains_unit_and_page() -> None:
     assert topics[0].name == "Linear regression"
     assert topics[0].unit_label == "III"
     assert topics[0].source_page == 7
+
+
+def test_syllabus_map_rejects_overflow_before_creating_partial_records() -> None:
+    """Surface the topic limit before later units can disappear from a persisted map."""
+    with TestClient(app) as client:
+        headers = register_learner(client)
+        course = client.post("/api/v1/courses", headers=headers, json={"code": "LIMIT", "title": "Large syllabus"})
+        assert course.status_code == 201, course.text
+        scope = {"course_id": course.json()["id"]}
+        source_lines = ["UNIT I", *(f"Topic Detail Alpha {number:03d}" for number in range(1, 306)), "UNIT II", "Final Unit Topic"]
+        upload = client.post(
+            "/api/v1/syllabus/sources/upload", headers=headers, params=scope,
+            files={"file": ("large-syllabus.pdf", fixture_pdf(*source_lines), "application/pdf")},
+        )
+        assert upload.status_code == 201, upload.text
+        source_path = f"/api/v1/syllabus/sources/{upload.json()['id']}"
+        assert client.post(f"{source_path}/process", headers=headers).status_code == 200
+        response = client.post(f"{source_path}/generate-map", headers=headers)
+        assert response.status_code == 422, response.text
+        assert "exceeds 300 topics" in response.json()["detail"]
+        assert client.get("/api/v1/syllabus/records", headers=headers, params=scope).json() == []
 
 
 def test_rvce_2022_inline_unit_and_colon_subtopics() -> None:

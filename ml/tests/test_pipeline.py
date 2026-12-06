@@ -315,12 +315,47 @@ def test_question_parser_does_not_carry_a_part_a_number_into_part_b() -> None:
     assert all("traversal" not in record.prompt for record in records)
 
 
+def test_positional_question_parser_rejoins_corroborated_ocr_subpart_and_marks() -> None:
+    """Recognize `(6)` as `(b)` after the same question's `a` and accept skewed marks with aligned BT and CO."""
+    text = "\n".join([
+        "[[PAGE 2]]", "CIE 1: Question Paper", "PART B",
+        "1a  Outline the algorithm.".ljust(90) + "04   2   1",
+        "1(6)  Justify its invariant.".ljust(75) + "06                  3   2",
+        "2   State the worst-case time.".ljust(90) + "08   3   2",
+        "3   Explain the memory bounds.".ljust(90) + "10   3   2",
+    ])
+    records = parse_question_records(text, table_layout=True)
+    assert [(record.question_number, record.subpart, record.marks) for record in records] == [
+        ("1", "a", 4), ("1", "b", 6), ("2", None, 8), ("3", None, 10),
+    ]
+    assert records[1].prompt == "Justify its invariant."
+    assert records[1].source_page == 2
+
+
 def test_question_parser_accepts_three_digit_question_numbers_without_matching_a_year() -> None:
     """Support large objective sections while keeping four-digit metadata out of the archive."""
     records = parse_question_records("2026 Academic Year\nPART A\n100. Define an adjacency matrix. (1 mark)")
     assert [(record.question_number, record.prompt, record.marks) for record in records] == [
         ("100", "Define an adjacency matrix.", 1.0),
     ]
+
+
+def test_positional_cie_parser_recovers_a_single_mark_only_in_the_marks_column() -> None:
+    """Accept a numbered row's lone M cell and leave marks blank when only a BT cell is visible."""
+    text = "\n".join([
+        "[[PAGE 1]]", "CIE 1: Question Paper", "PART A",
+        "1.1   Define a search tree.".ljust(90) + "2    1    1",
+        "1.2".ljust(89) + "2",
+        "      State the insertion rule.",
+        "1.3   Explain a traversal.".ljust(95) + "1",
+        "1.4   Explain a rotation.".ljust(90) + "2    2    3",
+        "1.5   Name a tree invariant.".ljust(90) + "2    1    1",
+    ])
+    rows = parse_question_records(text, table_layout=True)
+    assert [(row.question_number, row.marks) for row in rows] == [
+        ("1.1", 2), ("1.2", 2), ("1.3", None), ("1.4", 2), ("1.5", 2),
+    ]
+    assert rows[1].prompt == "State the insertion rule."
 
 
 def test_topic_similarity_rewards_complete_concept_matches() -> None:

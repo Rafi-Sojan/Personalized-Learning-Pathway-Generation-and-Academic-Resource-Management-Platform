@@ -24,7 +24,7 @@ The product uses uploaded RVCE syllabus copies and question papers as its primar
 |---|---|
 | `frontend/` | React 19, Vite, TypeScript, routing, dashboard, syllabus, concept map, roadmap, and question-frequency UI. |
 | `backend/app/` | FastAPI routes, authentication, authorization, SQLAlchemy models, business services, storage and worker integrations. |
-| `backend/migrations/` | Authoritative Alembic schema history. The repository head is `0015_exam_source_identity`. |
+| `backend/migrations/` | Authoritative Alembic schema history. The repository head is `0016_exam_pdf_page_identity`. |
 | `ml/` | Bounded PDF/text processing, hybrid explainable concept matching, dependency-aware prioritization, scheduling, and computed evaluation. |
 | `scoring-engine/` | C++17 ranking library and CLI. |
 | `database/` | SQL references, RVCE source manifests/candidate data, seeds, and diagrams. |
@@ -117,7 +117,7 @@ On 2026-11-06 no API or frontend service was running during the initial reposito
 
 On 2026-11-07, after fresh and legacy migration lifecycle checks passed, the root `learning.db` was copied to `learning.db.before-0012.bak` and upgraded from `0011_ingestion_provenance_review` to `0012_course_academic_scope`. The post-migration check reported head `0012`, retained the existing single course, and backfilled it with `origin=personal`. Both local servers used for the isolated live walkthrough were stopped afterward.
 
-The last recorded read-only check of the root database on 2026-11-10 showed `0013_matcher_evidence`. The later SQLite and PostgreSQL lifecycle checks used disposable databases, reaching `0015_exam_source_identity`. Recheck the root database revision and running services before relying on the historical state. Preserve any legacy map until its subject, source, and intended disposition are confirmed.
+The read-only root database check on 2026-12-06 showed `0014_course_aware_roadmaps`. It contained one retained historical PDF and 24 historical question rows. The duplicate audit found no matching paper groups and no unresolved legacy source reads in that scope. The `0016` migration checks used disposable SQLite databases. Confirm the intended database and create a backup before migrating persisted data. [Operations runbook](../docs/operations.md#historical-paper-duplicate-review)
 
 ## 6. Source documents to consult
 

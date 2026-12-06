@@ -5,7 +5,7 @@ import { SourceQuestionForm } from '../components/exams/SourceQuestionForm'
 import { getConcepts } from '../services/concepts'
 import { getCourses } from '../services/courses'
 import { getExamFrequency, getExamPaperPdf, getExamQuestions, importExamPaperPdf, reviewExamQuestion, type QuestionReviewOptions } from '../services/exams'
-import type { Concept, Course, HistoricalFrequency, HistoricalQuestion } from '../types'
+import type { Concept, Course, HistoricalFrequency, HistoricalQuestion, HistoricalQuestionEvidence } from '../types'
 
 /** Import past-paper PDFs and explore subject topic frequency across exam years. */
 export function Exams() {
@@ -27,6 +27,8 @@ export function Exams() {
   const [topicFilter, setTopicFilter] = useState('')
   const [assessmentFilter, setAssessmentFilter] = useState('')
   const [formatFilter, setFormatFilter] = useState('')
+  const [unitFilter, setUnitFilter] = useState('')
+  const [visibleQuestions, setVisibleQuestions] = useState(100)
   const [file, setFile] = useState<File | null>(null)
   const [refreshVersion, setRefreshVersion] = useState(0)
   const [paperVersion, setPaperVersion] = useState(0)
@@ -39,11 +41,15 @@ export function Exams() {
   const requestedArchiveScope = useRef('')
 
   /** Clear visible archive data and invalidate any response that belongs to an older scope. */
-  const invalidateArchiveView = useCallback(() => {
+  const invalidateArchiveView = useCallback((subjectChanged = false) => {
     requestSequence.current += 1
     requestedArchiveScope.current = ''
     setQuestions([])
-    setConcepts([])
+    if (subjectChanged) {
+      setConcepts([])
+      setUnitFilter('')
+    }
+    setVisibleQuestions(100)
     setFrequency(null)
     setError('')
   }, [])
@@ -55,7 +61,7 @@ export function Exams() {
       const nextCourseId = items.some((course) => course.id === requestedCourseId) ? requestedCourseId : items[0]?.id ?? ''
       if (activeCourseId.current !== nextCourseId) {
         activeCourseId.current = nextCourseId
-        invalidateArchiveView()
+        invalidateArchiveView(true)
         setMessage('')
       }
       setCourseId(nextCourseId)
@@ -67,7 +73,7 @@ export function Exams() {
   function selectCourse(nextCourseId: string) {
     if (activeCourseId.current !== nextCourseId) {
       activeCourseId.current = nextCourseId
-      invalidateArchiveView()
+      invalidateArchiveView(true)
       setMessage('')
     }
     setCourseId(nextCourseId)
@@ -76,7 +82,11 @@ export function Exams() {
 
   /** Refresh the paper archive and aggregate topic-frequency view for active filters. */
   const refresh = useCallback(async () => {
-    const scope = JSON.stringify([courseId, fromYear, toYear, search, assessmentFilter, formatFilter, topicFilter])
+    const filters = {
+      year_from: fromYear, year_to: toYear, search, assessment_type: assessmentFilter,
+      question_format: formatFilter, topic: topicFilter, unit_label: unitFilter,
+    }
+    const scope = JSON.stringify([courseId, filters])
     if (requestedArchiveScope.current !== scope) {
       invalidateArchiveView()
       requestedArchiveScope.current = scope
@@ -89,11 +99,9 @@ export function Exams() {
     }
     setLoading(true)
     try {
-      const lowerYear = fromYear ? Number(fromYear) : undefined
-      const upperYear = toYear ? Number(toYear) : undefined
       const [loadedQuestions, loadedFrequency, loadedConcepts] = await Promise.all([
-        getExamQuestions(courseId, lowerYear, upperYear, search.trim() || undefined, assessmentFilter || undefined, formatFilter || undefined, topicFilter.trim() || undefined),
-        getExamFrequency(courseId, lowerYear, upperYear, search.trim() || undefined, assessmentFilter || undefined, formatFilter || undefined, topicFilter.trim() || undefined),
+        getExamQuestions(courseId, filters),
+        getExamFrequency(courseId, filters),
         getConcepts(courseId),
       ])
       if (requestId !== requestSequence.current) return
@@ -107,7 +115,7 @@ export function Exams() {
     } finally {
       if (requestId === requestSequence.current) setLoading(false)
     }
-  }, [courseId, fromYear, toYear, search, topicFilter, assessmentFilter, formatFilter, invalidateArchiveView])
+  }, [courseId, fromYear, toYear, search, topicFilter, assessmentFilter, formatFilter, unitFilter, invalidateArchiveView])
 
   /** Reload the archive whenever the subject or filter inputs change. */
   useEffect(() => { void refresh() }, [refresh, refreshVersion])
@@ -168,11 +176,28 @@ export function Exams() {
     }
   }
 
+  /** Render source actions even when the question is outside the visible archive rows. */
+  function renderEvidence(questions: HistoricalQuestionEvidence[]) {
+    return <ul className="exam-evidence-list">{questions.map((question) => {
+      const label = `${question.year} · ${question.source_document || question.source}${question.source_page ? ` · p. ${question.source_page}` : ''}`
+      const resourceId = question.source_resource_id
+      return <li key={question.id}>{resourceId
+        ? <button type="button" className="secondary" aria-label={`Open source paper ${label}`} onClick={() => void openSourcePaper(resourceId, question.source_page)}>{label}</button>
+        : <small>{label}</small>}
+      </li>
+    })}</ul>
+  }
+
   /** Return a bounded bar width for the topic count within the current subject. */
   function barWidth(count: number) {
     const maximum = Math.max(...(frequency?.topics.map((topic) => topic.question_count) ?? [1]), 1)
     return `${Math.max(5, (count / maximum) * 100)}%`
   }
+
+  const unitLabels = Array.from(new Set([...concepts]
+    .sort((a, b) => (a.unit_sequence ?? Infinity) - (b.unit_sequence ?? Infinity))
+    .flatMap((concept) => concept.unit_label ? [concept.unit_label] : [])))
+  const repeatedQuestions = frequency?.repeated_questions ?? []
 
   return <main>
     <div className="eyebrow">Past-paper evidence</div>
@@ -202,24 +227,34 @@ export function Exams() {
         <label>Through year<input type="number" min="1900" max="2100" value={toYear} onChange={(event) => setToYear(event.target.value)} placeholder="Latest" /></label>
         <label>Find in question text<input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search the archive" /></label>
         <label>Topic<input value={topicFilter} onChange={(event) => setTopicFilter(event.target.value)} placeholder="Mapped topic" /></label>
+        <label>Syllabus unit<select value={unitFilter} onChange={(event) => setUnitFilter(event.target.value)}><option value="">All units</option>{unitLabels.map((unit) => <option key={unit} value={unit}>Unit {unit}</option>)}</select></label>
         <label>Assessment type<select value={assessmentFilter} onChange={(event) => setAssessmentFilter(event.target.value)}><option value="">All types</option><option value="quiz">Quiz</option><option value="test">Test / CIE</option><option value="see">SEE</option><option value="assignment">Assignment</option><option value="lab">Lab</option><option value="practice">Practice</option><option value="unknown">Unknown</option></select></label>
         <label>Question format<select value={formatFilter} onChange={(event) => setFormatFilter(event.target.value)}><option value="">All formats</option><option value="objective">Objective</option><option value="short">Short answer</option><option value="long">Long answer</option><option value="numerical">Numerical</option><option value="coding">Coding</option><option value="practical">Practical</option><option value="unknown">Unknown</option></select></label>
       </div>
       <small>These filters apply to both the searchable archive and the verified frequency evidence.</small>
       {loading && <p aria-live="polite">Updating subject statistics…</p>}
       {frequency?.topics.length ? <div className="exam-frequency-list">{frequency.topics.map((topic) => <article className="exam-frequency-row" key={topic.topic_key}>
-        <div className="exam-frequency-heading"><strong>{topic.topic_name}</strong><span>{topic.question_count} question{topic.question_count === 1 ? '' : 's'} · {topic.last_seen} last asked</span></div>
+        <div className="exam-frequency-heading"><strong>{topic.unit_label ? `Unit ${topic.unit_label} · ` : ''}{topic.topic_name}</strong><span>{topic.question_count} question{topic.question_count === 1 ? '' : 's'} · {topic.last_seen} last asked</span></div>
         <div className="exam-frequency-track" aria-label={`${topic.question_count} questions`}><i style={{ width: barWidth(topic.question_count) }} /></div>
         <div className="exam-year-list">{topic.year_counts.map((item) => <span key={item.year}>{item.year}: {item.count}</span>)}</div>
-        <small>{topic.total_marks ? `${topic.total_marks} total documented marks · ` : ''}Evidence: {topic.supporting_questions.map((question, index) => <span key={question.id}>{index > 0 ? ', ' : ''}<a href={`#question-${question.id}`}>{question.year}{question.source_page ? ` p.${question.source_page}` : ''}</a></span>)}</small>
-        {topic.repeat_count > 0 && <small className="exam-repeat-count">{topic.repeat_count} repeated question occurrence{topic.repeat_count === 1 ? '' : 's'}</small>}
+        {topic.total_marks > 0 && <small>{topic.total_marks} total documented marks</small>}
+        <details><summary>Source questions</summary>{renderEvidence(topic.supporting_questions)}</details>
       </article>)}</div> : !loading && <p className="empty-state">No verified, concept-mapped main questions match the current filters. Review the extracted rows and assign syllabus topics first.</p>}
     </section>
 
     <section className="panel">
-      <div className="panel-heading"><div><span className="section-kicker">Searchable records</span><h2>Question archive</h2></div><span className="section-kicker">{questions.length} shown</span></div>
+      <h2>Repeated question wording</h2>
+      {repeatedQuestions.length ? <div className="exam-frequency-list">{repeatedQuestions.map((repeat) => <article className="exam-frequency-row" key={repeat.prompt}>
+        <p>{repeat.prompt}</p>
+        <div className="exam-year-list">{repeat.year_counts.map((item) => <span key={item.year}>{item.year}: {item.count}</span>)}</div>
+        <details><summary>{repeat.question_count} source occurrences</summary>{renderEvidence(repeat.supporting_questions)}</details>
+      </article>)}</div> : !loading && <p className="empty-state">No verified main questions with repeated wording match these filters.</p>}
+    </section>
+
+    <section className="panel">
+      <div className="panel-heading"><div><span className="section-kicker">Searchable records</span><h2>Question archive</h2></div><span className="section-kicker">{Math.min(visibleQuestions, questions.length)} of {questions.length} shown</span></div>
       {courseId && <SourceQuestionForm key={courseId} courseId={courseId} paperVersion={paperVersion} onAdded={sourceQuestionAdded} onOpenPaper={openSourcePaper} />}
-      {questions.length ? questions.slice(0, 100).map((question) => <article className="roadmap-row" id={`question-${question.id}`} key={question.id}>
+      {questions.length ? questions.slice(0, visibleQuestions).map((question) => <article className="roadmap-row" id={`question-${question.id}`} key={question.id}>
         <span className="roadmap-number">{question.exam_year}</span>
         <div><strong>{question.question_number ? `${question.question_number}${question.subpart ? `(${question.subpart})` : ''}. ` : ''}{question.prompt}</strong><p>{question.source_document || question.source} · {question.source_page ? `p. ${question.source_page} · ` : ''}{question.paper_part ? `Part ${question.paper_part} · ` : ''}{question.question_kind === 'quiz' ? 'Quiz item' : 'Main question'} · {question.assessment_type} · {question.question_format}{question.marks !== null ? ` · ${question.marks} marks` : ''}{question.difficulty !== null ? ` · difficulty ${question.difficulty}/5` : ''} · {question.topic_label} · {question.review_status}</p>
           {question.review_status === 'pending_review' && question.mapping_metadata.explanation && <p className="mapping-evidence"><strong>Mapping engine:</strong> {question.mapping_metadata.explanation}{question.mapping_confidence !== null ? ` Best score ${Math.round(question.mapping_confidence * 100)}%.` : ''}{question.mapping_metadata.candidates?.length ? ` Candidates: ${question.mapping_metadata.candidates.slice(0, 3).map((candidate) => `${candidate.name ?? candidate.concept_id}${candidate.score !== undefined ? ` ${Math.round(candidate.score * 100)}%` : ''}`).join(', ')}.` : ''} Review this suggestion against the source before verification.</p>}
@@ -227,6 +262,7 @@ export function Exams() {
           <QuestionReviewForm key={question.review_status} question={question} concepts={concepts} onReview={(status, options) => saveQuestionReview(question, status, options)} />
         </div>
       </article>) : <p className="empty-state">No questions in the selected archive view.</p>}
+      {questions.length > visibleQuestions && <button type="button" className="secondary" onClick={() => setVisibleQuestions((count) => count + 100)}>Show more questions</button>}
     </section>
     {message && <p role="status">{message}</p>}
     {error && <p className="form-error" role="alert">{error}</p>}

@@ -231,7 +231,10 @@ def generate_concept_map_from_syllabus(
     if course_text == "":
         raise HTTPException(status_code=422, detail=f"This multi-course syllabus does not contain course code {course.code}")
     syllabus_text = course_text if course_text is not None else text
-    topics = extract_syllabus_topics(syllabus_text)
+    topic_limit = 300
+    topics = extract_syllabus_topics(syllabus_text, limit=topic_limit + 1)
+    if len(topics) > topic_limit:
+        raise HTTPException(status_code=422, detail=f"The syllabus section exceeds {topic_limit} topics. Upload the syllabus for this subject only.")
     if not topics:
         raise HTTPException(status_code=422, detail="No syllabus topics could be extracted from this PDF")
     extracted_profile = extract_course_profile(syllabus_text, course.code, course.title)

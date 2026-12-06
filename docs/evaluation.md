@@ -1,7 +1,7 @@
 # Evaluation and Acceptance Plan
 
 **Document ID:** ILR-EVAL-001
-**Version:** 2.10
+**Version:** 2.12
 **Status:** Implementation-complete development baseline
 **Last reviewed:** 2026-12-06
 
@@ -82,6 +82,34 @@ The v4 run matched 11 of 38 expected topic assignments end to end. All 11 emitte
 The annotated sample guided development. It requires independent replication on a representative corpus before an academic accuracy claim or threshold is adopted.
 
 For a paired source run, add `--syllabus <syllabus.pdf>` to the layout evaluator. Provide `course_code` and `syllabus_sha256` in the same private annotation JSON. On a reviewed question, set `expected_topic` to an object with the printed topic `name`, `unit_label`, and optional `parent_label`, or set it to `null` for intended abstention. Require a parent label when a topic name repeats within a unit. Omit the field for cases outside the topic evaluation. The report distinguishes missing or duplicate questions, missing or ambiguous syllabus topics, and matcher outcomes. End-to-end recall includes missing question rows and unavailable expected topics.
+
+### 6.2 MA211TC archive pilot
+
+The same checksum-bound supplied packet and marks annotation were evaluated after the parser change. The positional layout matched 63 of 66 annotated printed question identities, up from 62. It matched 29 of 66 printed marks, up from 28, with zero incorrect marks in this run. Three identities and 34 marks on emitted rows remain unresolved. The selected extraction produced 34 CIE and 29 SEE rows, or 26 Part A quiz and 37 Part B main rows.
+
+On the same 39-row topic sample, v4 matched 12 of 38 expected assignments, up from 11 after recovering one printed question. There were zero incorrect suggestions, 23 missed suggestions on emitted rows, and one correct abstention. The existing matcher's first five candidates contained the expected topic for 27 of 35 rows with a present question and unique expected concept. The end-to-end shortlist recall was 27 of 38. These measures distinguish questions with the right candidate already available to a reranker from gaps that require better retrieval or extraction. An independent comparison on authorized held-out papers remains open.
+
+The isolated API processed the supplied syllabus book into 42 topics across five units. Simulated review of selected source rows demonstrated Unit II filtering by CIE and SEE, original PDF and page provenance, and persistence of a 186-session SEE plan with 180 minutes per day and a 70-day horizon. Pending questions contributed zero frequency before review. The run records engineering evidence for the supplied packet. Independent academic review and other RVCE layouts remain part of APP-01, APP-02, APP-04, and EVAL-01 acceptance.
+
+### 6.3 Mark recovery and offline matcher comparison
+
+The layout parser now uses a lone marks cell when an explicit CIE question label anchors the row and established column positions separate M from BT. In SEE, a complete mark attached to the question start can corroborate additional same-page copies of that value. Competing values still leave the field unresolved. Against the same 66 MA211TC annotations, correct marks increased from 29 to 32 with zero incorrect marks. Identity coverage stayed at 63 of 66. The remaining three missing rows are page 1 Part B questions 1 and 4 and page 2 Part B question 5. Another 31 emitted rows have missing marks.
+
+The mark review export preserves the original PDF SHA-256, physical page, printed question identity, annotated and extracted marks, and a blank reviewer decision. Run `scripts/evaluate_exam_layout.py PAPER ANNOTATION --mark-review-output NEW_JSON` with the checksum-bound marks annotation. The report is created only at a new path. Store the report with the authorized review evidence.
+
+A disposable API replay entered the three source-linked transcriptions and applied the 31 mark corrections from the annotation. All 66 printed identities and marks matched after replay. All records remained pending review and frequency returned zero. This result validates the correction workflow. Automatic extraction retains the 63-identity and 32-mark baseline until further changes are verified.
+
+The offline comparison used `cross-encoder/ms-marco-MiniLM-L6-v2` at revision `ce0834f22110de6d9222af7a7a03628121708969`, with its quantized AVX2 ONNX export and tokenizer. The model SHA-256 was `c80a8b34256ea453093d612e3ac48d3d965a0c0a48c7906709af8b8e28461bf9`, and the tokenizer SHA-256 was `d241a60d5e8f04cc1b2b3e9ef7a4921b27bf526d9f6050ab90f9267a1f9e5c66`. Inputs were the question prompt and each syllabus topic's name and parent. Scoring ran locally with ONNX Runtime 1.32.0 and Tokenizers 0.23.3. [Model card](https://huggingface.co/cross-encoder/ms-marco-MiniLM-L6-v2) [Pinned ONNX export](https://huggingface.co/cross-encoder/ms-marco-MiniLM-L6-v2/blob/ce0834f22110de6d9222af7a7a03628121708969/onnx/model_quint8_avx2.onnx)
+
+| Ranking on the 35 eligible development rows | Correct first choices | Expected topic in first five |
+|---|---:|---:|
+| Current lexical ranking | 23 | 27 |
+| MiniLM reordering the lexical shortlist | 20 | 27 |
+| MiniLM scoring all 42 syllabus topics | 19 | 24 |
+
+These are forced ranking choices on rows with one parsed question and one annotated concept. The application's current decision policy accepted 12 correct suggestions and zero incorrect suggestions among the 38 expected assignments in the earlier end-to-end comparison. The model experiment did not calibrate a confidence or abstention threshold. Retain the current application matcher and evaluate on independently reviewed papers before reconsidering deployment.
+
+To reproduce the optional comparison, install `onnxruntime` and `tokenizers` in a separate evaluation environment with the normal repository dependencies. Place the pinned export as `model.onnx` and the corresponding `tokenizer.json` in a local directory. Run `scripts/evaluate_exam_layout.py PAPER TOPIC_ANNOTATION --syllabus SYLLABUS --reranker-dir MODEL_DIRECTORY`. The evaluator records both artifact hashes. Documents and private annotation files stay local.
 
 ## 7. Course-aware roadmap acceptance
 

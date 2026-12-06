@@ -1,7 +1,7 @@
 # Operations and Runbook
 
 **Document ID:** ILR-OPS-001
-**Version:** 3.2
+**Version:** 3.4
 **Status:** Implementation-complete development baseline
 **Last reviewed:** 2026-12-06
 
@@ -91,7 +91,7 @@ Development startup creates missing tables automatically. No account or course i
 alembic -c backend/alembic.ini upgrade head
 ```
 
-The current application requires `0015_exam_source_identity`. Back up an existing database before upgrading and record the prior and resulting Alembic revisions. For upgrades that cross `0014`, verify that legacy plans received a start date and each plan item received its concept's course ID. Preserve the backup when rolling back `0015` because its downgrade drops question import fingerprints. The `0014` downgrade represents a semester plan by its first ordered course.
+The current application requires `0016_exam_pdf_page_identity`. Back up an existing database before upgrading and record the prior and resulting Alembic revisions. The `0016` downgrade drops PDF page fingerprints, and the `0015` downgrade drops original question fingerprints. Retain the backup for either downgrade. For upgrades that cross `0014`, verify that legacy plans received a start date and each plan item received its concept's course ID. The `0014` downgrade represents a semester plan by its first ordered course.
 
 PostgreSQL remains authoritative. Redis may be flushed or unavailable without destroying progress, quiz, or roadmap records.
 
@@ -105,6 +105,10 @@ python scripts/restore_database.py backups/learning-<timestamp>.dump
 The backup utility refuses to overwrite an existing artifact or sidecar, writes through a same-directory `.partial` file, requests owner-only permissions where the platform supports them, and creates a matching `.sha256` sidecar. It removes a newly created artifact if sidecar publication fails so an unverified new backup cannot be mistaken for a complete recovery point. PostgreSQL passwords supplied in `DATABASE_URL` are moved into the child process environment rather than passed in the `pg_dump` or `pg_restore` command line. The restore utility verifies the sidecar, asks `pg_restore` to inspect the archive before confirmation, and requires the exact configured target database name instead of a generic confirmation word. It uses `--clean`, so it is destructive to the selected target, but it also uses `--exit-on-error`, `--no-owner`, and `--no-privileges` to stop on the first restore fault and avoid importing ownership or grant state unexpectedly.
 
 Do not use `--allow-unverified` except after an operator has independently verified a legacy backup's integrity and recorded that exception. Backup files and sidecars are ignored by Git and must be encrypted and retained according to the production policy.
+
+## Historical paper duplicate review
+
+Run `python scripts/audit_exam_duplicates.py` from the repository root with the intended `DATABASE_URL` and private storage configuration. Pass `--course-id` to limit the report to a subject. The command opens SQLite files read-only and starts a read-only PostgreSQL transaction. It groups raw checksum matches and serialized page matches within each course. For older rows it can read retained source objects to compute the page fingerprint and report missing or invalid evidence. Each candidate group includes the resource IDs and counts of total and verified questions. The report contains archive metadata and belongs in the private review location. A reviewer records which source represents each paper before any corrective action is applied.
 
 ## Health verification
 
