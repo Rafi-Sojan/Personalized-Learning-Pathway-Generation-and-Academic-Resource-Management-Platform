@@ -1,9 +1,9 @@
 # Requirements Traceability Matrix
 
 **Document ID:** ILR-REQ-001
-**Version:** 3.0
+**Version:** 3.6
 **Status:** Implementation-complete development baseline
-**Last reviewed:** 2026-11-10
+**Last reviewed:** 2026-11-25
 
 This document maps the attached project specification to the current implementation. Statuses are intentionally explicit so the repository does not imply production readiness where a development implementation remains.
 
@@ -19,11 +19,11 @@ An item is marked **Implemented** only when the repository contains the behavior
 | Learner branch and syllabus onboarding | Implemented | **My subjects** provides controlled branch/scheme/semester selection, subject identity, optional immediate PDF attachment, failure recovery, and direct syllabus-workflow navigation |
 | Syllabus versions | Implemented | `POST/GET /api/v1/courses/{course_id}/syllabus-versions` |
 | Text-based syllabus analysis | Implemented | `POST /api/v1/syllabus/analyze` with bounded input |
-| Stored syllabus PDF copies | Implemented | Course-owned `/syllabus/sources/upload`, private storage, checksum, and source listing |
-| Syllabus-derived concepts | Implemented; content validation open | Course-scoped unit parsing creates review-gated root/child concepts with page evidence, excludes non-teaching tails, and uses unit/parent-aware identities so repeated labels do not collapse; candidate quality still requires RVCE reviewer evaluation |
+| Stored syllabus PDF copies | Implemented | Course-owned `/syllabus/sources/upload`, private storage, checksum, source listing, and compensating object deletion if the database transaction fails |
+| Syllabus-derived concepts | Implemented; content validation open | Course-scoped unit parsing creates review-gated root/child concepts with page evidence, excludes non-teaching tails, reconstructs bounded split UNIT/MODULE/CHAPTER headings, uses stable unit/parent-aware identities so repeated labels do not collapse, merges immediate repeated unit headings as continuations, and fails closed rather than mapping truncated source text; candidate quality still requires RVCE reviewer evaluation |
 | Reviewed course-planning profiles | Implemented; academic validation open | Map generation extracts aliases, category, L:T:P, L/T/P/EL hours, ordered unit scope, outcomes, assessment format, CIE/SEE marks, and visible anomalies; owner review/corrections and audit are required before available profile metadata controls persistence |
-| PDF text extraction | Implemented | Bounded PyPDF/OCR processing records per-page markers in private processed text |
-| OCR for scanned PDFs | Implemented | Optional Tesseract/PyMuPDF provider is integrated for image-only PDFs, bounded by configured page/text limits, and packaged in `backend/Dockerfile.ocr` |
+| PDF text extraction | Implemented | PyPDF processing records per-page markers in private processed text and rejects oversized extracted output instead of silently retaining a prefix |
+| OCR for scanned PDFs | Implemented | Optional Tesseract/PyMuPDF provider is integrated for image-only PDFs, rejects oversized OCR output, and is packaged in `backend/Dockerfile.ocr` |
 | Manual resource catalog and mapping UI | Out of scope | Removed from learner navigation; legacy backend mapping contracts remain for compatibility |
 | AI-generated website links for concepts | Deferred | Provider/API key, link grounding, validation, and persistence are intentionally postponed |
 | Concept prerequisites | Implemented | Prerequisite table, API mutation, and cycle detection |
@@ -41,7 +41,7 @@ An item is marked **Implemented** only when the repository contains the behavior
 | Live learner dashboard | Implemented | Current date/greeting, subject and mapped-topic counts, roadmap focus, empty states, and navigation actions use live API data |
 | Account data export and deletion | Implemented | Export covers source provenance, historical questions, complete plan history, mappings and audits; foreign-key-safe deletion removes owned rows/files and anonymizes surviving review references |
 | Roadmap revision history | Implemented | Generated plans create revision snapshots and supersede prior active plans |
-| Past-paper PDF parsing | Implemented | Bounded page-aware extraction excludes scheme/solution ranges, recognizes RVCE numbering and printed CIE/SEE/part structure, preserves source coordinates, validates explicit course codes, and supports optional OCR |
+| Past-paper PDF parsing | Implemented | Fail-closed page-aware extraction excludes solution-page headings, recognizes RVCE numbering and printed CIE/SEE/part structure, preserves question-start coordinates and assessment across page continuation, ignores repeated same-paper mastheads while retaining distinct CIE boundaries, validates explicit course codes, and supports optional OCR |
 | Subject/topic question frequency | Implemented; academic validation open | Only verified main rows mapped to verified current-syllabus concepts create topic counts; mapped/unmapped main and quiz totals, year counts, repeats, evidence references, and archive filters are reported separately |
 | Historical exam ranking | Implemented | Historical question records, text/PDF import, corpus-aware phrase/acronym/OCR/context matching with conservative abstention, durable candidate evidence, manual correction, review-gated frequency, C++ scorer contract, and benchmark harness |
 | Reproducible learning evaluation | Implemented | JSON harness computes matcher decisions from raw prompts and reports precision, recall/F1, accuracy, coverage, abstention/status accuracy, MRR, roadmap completion, and ranking metrics |
@@ -56,13 +56,13 @@ An item is marked **Implemented** only when the repository contains the behavior
 | Object ownership checks | Implemented | Course, concept, resource, progress, quiz, and roadmap queries are user-scoped |
 | PostgreSQL persistence | Implemented | SQLAlchemy URL configurable; Compose provisions PostgreSQL |
 | SQLite no-service development | Implemented | Default local database URL with connection-level foreign-key enforcement and isolated temporary test databases |
-| Redis caching/rate limiting | Implemented | Redis-backed rate limiting plus JSON response caching for courses and concepts, with invalidation on writes and process-local fallback |
-| Private file storage | Implemented | UUID filenames, non-public storage paths, checksum metadata, account cleanup, and compensating deletion for failed/duplicate paper imports |
+| Redis caching/rate limiting | Implemented | Redis-backed rate limiting uses stable shared login/expensive namespaces, JSON response caching invalidates on writes, and process-local fallback values honor configured TTLs and clear stale state after remote recovery |
+| Private file storage | Implemented | UUID filenames, non-public storage paths, checksum metadata, account cleanup, and compensating deletion for failed syllabus, generic resource, and duplicate paper imports |
 | Docker Compose | Implemented | Frontend, backend, worker, PostgreSQL, Redis, configurable storage, health checks, and corrected development mounts |
 | Non-root backend container | Implemented | Backend image runs as `appuser` |
 | Alembic migrations | Implemented | Configured environment plus lifecycle, resource mapping, exam, storage metadata, audit-event, ingestion provenance, course academic-scope, matcher-evidence, and course-aware-roadmap migrations; `0014` lifecycle checks are wired into backend/release CI |
 | CI tests and quality checks | Implemented | Release workflow includes Python API tests, Ruff, mypy, source and invariant validation, learning benchmark gates, frontend build/audit/E2E, native C++ tests, and Compose runtime/restore checks |
-| Container vulnerability scanning | Implemented | CI audits Python/npm dependencies, builds both images, scans high/critical findings, and publishes SPDX SBOM artifacts |
+| Container vulnerability scanning | Implemented | CI audits Python/npm dependencies, builds the standard backend, optional OCR backend, and frontend images, scans high/critical findings, and publishes SPDX SBOM artifacts; controlled base, service, and DAST images use versioned digest pins enforced by the release verifier |
 | Role-based administration | Implemented | Server-side student, instructor, and admin roles; protected admin user-management endpoints; environment-backed initial admin provisioning |
 | Object storage | Implemented | Local private storage and optional S3-compatible backend with upload, materialization, processed-output, and deletion support |
 | Audit retention | Implemented | Durable audit-event records, complete account export/deletion cleanup, configurable retention, and purge utility |
@@ -70,11 +70,12 @@ An item is marked **Implemented** only when the repository contains the behavior
 | DAST baseline | Implemented | Scheduled/manual OWASP ZAP workflow and local PowerShell runner produce retained reports |
 | Monitoring and alerting contract | Implemented | Health/readiness endpoints, Prometheus-compatible metrics, SLO document, and alert conditions |
 | Accessibility/performance gates | Implemented | Playwright accessibility checks, Lighthouse workflow, and frontend JavaScript bundle budget |
-| Backup and restore verification | Implemented | PostgreSQL backup/restore scripts and scheduled CI drill restoring into a fresh database |
+| Approved frontend API CSP source | Implemented | The frontend image renders trusted `API_CONNECT_SRC` origins into Nginx `connect-src`; Compose and release invariants require it alongside `VITE_API_URL` |
+| Backup and restore verification | Implemented | PostgreSQL backup/restore scripts create SHA-256 sidecars, avoid command-line password exposure, verify archive integrity, require an exact target-name confirmation, and drive a scheduled CI restore into a fresh database |
 | Durable document-worker retry and failure handling | Implemented | Processing attempts, delayed retryable state, terminal failed state, bounded error detail, and admin queue summary |
 | Migration gate before container startup | Implemented | Compose backend applies Alembic migrations before serving and worker waits for backend readiness |
-| Protected operational metrics | Implemented | Optional bearer-token protection and normalized path labels on `/metrics` |
-| Release invariant verification | Implemented | `scripts/verify_release.py` validates controlled artifacts, configuration entries, migration gate, and pinned actions |
+| Protected operational metrics | Implemented | Constant-time optional bearer-token protection and normalized path labels on `/metrics`; a distinct token is mandatory under production validation |
+| Release invariant verification | Implemented | `scripts/verify_release.py` validates controlled artifacts, worker propagation of production-critical settings, configuration entries, migration gate, and pinned actions |
 | Prometheus scrape and alert configuration | Implemented | Version-controlled scrape baseline and alert rules under `monitoring/` |
 | Expanded learning-quality evaluation | Implemented | Release gates enforce computed matcher precision/F1/abstention behavior plus mapping F1 and ranking NDCG; the source-controlled cases are regression fixtures, not academic acceptance |
 | Frontend manual acceptance record | Partial | Automated accessibility/performance gates and formal manual-review checklist are present; operator review remains required |
@@ -84,6 +85,7 @@ An item is marked **Implemented** only when the repository contains the behavior
 | Staging load/performance evidence | Partial | Dependency-free load tool and formal evidence procedure exist; deployed staging measurements remain required |
 | RVCE program and scheme catalog | Implemented | Source-provenance manifest, normalized program aliases, validator, and `/catalog/rvce` endpoint |
 | RVCE subject/course syllabus rows | Partial | Source-verified extraction and batch import, provenance retention, admin review UI, branch mapping at approval, and API flow tests are implemented; 207 candidates are awaiting academic review and two conflicting rows are quarantined |
+| Preservation of academic-review evidence | Implemented | Catalog and course-evidence exporters require a new empty target directory, use exclusive file creation, refuse existing/foreign worksheet or manifest targets, remove only their own partial failed outputs, and have regression and release-invariant coverage; completed reviewer decisions remain an external acceptance responsibility |
 | Formal implementation and source-comment records | Implemented | Controlled implementation record, repository-wide code-comment standard, and release-gate enforcement of Python function docstrings across backend, ML, scripts, and tests |
 | Consolidated project completion register | Implemented | `docs/remaining-targets.md` identifies each open target, accountable role, external dependency, and objective closure evidence |
 
@@ -93,7 +95,7 @@ An item is marked **Implemented** only when the repository contains the behavior
 - Production rejects the development secret and Compose requires `SECRET_KEY` and `POSTGRES_PASSWORD` from `.env`.
 - S3-compatible storage, Tesseract OCR, external penetration testing, and production alerting still require operator infrastructure and credentials; implementation hooks and CI procedures are present.
 - Historical exam ranking depends on the quality and concept coverage of imported question papers; the repository provides deterministic ingestion and ranking, not a licensed corpus.
-- Hybrid matcher scores are deterministic relevance values, not calibrated probabilities. The eight source-controlled cases prevent engineering regressions but cannot establish RVCE academic accuracy; EVAL-01 remains open.
+- Hybrid matcher scores are deterministic relevance values, not calibrated probabilities. The nine source-controlled cases prevent engineering regressions, including a distinct-exact multi-topic abstention condition, but cannot establish RVCE academic accuracy; EVAL-01 remains open.
 - Existing local databases created before the stricter course-scoping and review rules can retain legacy concepts or question mappings. Regenerate the map from the correctly coded syllabus and review records before treating local counts as current; no automatic destructive cleanup is performed.
 - Course-type mixes, workload allocation, mode factors, and mastery factors are transparent deterministic heuristics. APP-04 academic workload and usefulness validation remains open even though the implementation and regression gates exist.
 - Learner-created branch-scoped subjects are private workspaces, not institutional catalog approval. Official rows remain partial until RVCE academic review evidence closes the catalog targets.

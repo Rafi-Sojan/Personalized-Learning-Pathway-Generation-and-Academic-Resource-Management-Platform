@@ -1,9 +1,9 @@
 # ML, Scheduling, and Scoring Design Specification
 
 **Document ID:** ILR-ML-001
-**Version:** 3.1
+**Version:** 3.5
 **Status:** Implementation-complete development baseline
-**Last reviewed:** 2026-11-10
+**Last reviewed:** 2026-12-06
 
 ## 1. Purpose
 
@@ -45,15 +45,16 @@ API response and persisted study plan
 
 ## 4. Hybrid concept matcher
 
-Historical-question attribution uses matcher version `rvce-hybrid-lexical-v2`. One matcher is built for the verified concepts in the selected course and reused for every question in an import. The feature ensemble is:
+Historical-question attribution uses matcher version `rvce-hybrid-lexical-v4`. One matcher is built for the verified concepts in the selected course and reused for every question in an import. The feature ensemble is:
 
 1. Unicode NFKC normalization, technical punctuation normalization, conservative morphology, and removal of common examination-command words.
 2. Corpus-aware BM25-style term rarity so specific syllabus phrases outrank generic parent labels.
 3. Token-boundary full-phrase and alias matching, plus acronyms derived from the syllabus wording rather than a fabricated global taxonomy.
 4. Character trigram similarity over phrase-sized windows to tolerate bounded OCR and spelling damage.
 5. Parent-topic and unit context to distinguish repeated labels in different syllabus hierarchies.
+6. Multiword phrases derived from printed concept labels that contain method names, conjunctions, or explanatory qualifiers. The matcher identifies this evidence explicitly. The accepted-score floor for an exact derived phrase is `0.81` plus up to `0.04` for context, subject to the same margin and ambiguity rules.
 
-The default acceptance score is `0.62`. A normal match must exceed the runner-up by `0.08`; a score of at least `0.88` may use a `0.04` margin. The matcher returns `matched`, `ambiguous`, `low_confidence`, `no_candidates`, or `no_evidence`. An ambiguous or weak result has no `concept_id`. The numeric score is a deterministic relevance score, not a calibrated probability.
+The default acceptance score is `0.62`. A normal match must exceed the runner-up by `0.08`; a score of at least `0.88` may use a `0.04` margin. When a prompt contains two distinct exact concept names or aliases that are not in a generic/specific containment relationship, the matcher abstains even if one score narrowly clears that margin: a historical-question row can persist only one automatic concept mapping and must not silently discard the other topic. The matcher returns `matched`, `ambiguous`, `low_confidence`, `no_candidates`, or `no_evidence`. An ambiguous or weak result has no `concept_id`. The numeric score is a deterministic relevance score, not a calibrated probability.
 
 Matching work is capped at the first 512 normalized prompt tokens before character-window scoring. The complete source prompt remains stored unchanged. If decisive wording occurs only outside the scoring bound, the safe outcome is an abstention followed by human review.
 
@@ -62,6 +63,8 @@ Each imported row stores bounded metadata containing the decision status, algori
 ## 5. Source-aware map identity
 
 Concept reuse uses normalized name, printed unit, and parent heading. Same-named topics in different units or under different parents remain separate nodes. A topic name that occurs only once in the new source may reuse one prior concept across syllabus versions so learner progress survives a publisher moving the topic. Parent links and explicit prerequisite candidates are resolved only when the current source contains an unambiguous target.
+
+Wrapped topic spans keep the physical PDF page where the printed phrase starts. When the parser rejoins a split word, an unambiguous prior spelling in the same unit and hierarchy can retain its concept ID so existing progress and historical references survive.
 
 ## 6. Course-aware roadmap model
 
@@ -97,15 +100,15 @@ Each recommendation should be attributable to available evidence such as prerequ
 
 ## 8. Current implementation status
 
-- Text cleaning, topic extraction, graph ordering, scheduling, and metric primitives are implemented and tested.
+- Text cleaning, topic extraction, graph ordering, scheduling, and metric primitives are implemented and tested. Text/PDF/OCR extraction rejects an oversized result rather than silently truncating a source that would make mapping evidence incomplete.
 - PDF text extraction is supported through the backend processing path.
 - OCR is integrated as an optional Tesseract/PyMuPDF provider and is invoked only for image-only documents when enabled. Its dependencies are deliberately excluded from the base API image and must be supplied by a dedicated OCR-enabled image/provider with binary patching and worker metrics.
 - Concept matching is corpus-aware, acronym-aware, OCR-tolerant, hierarchy-aware, and abstention-capable. It remains a deterministic baseline pending a representative, authorized, human-annotated RVCE benchmark.
 - The C++ scorer is independently testable and exposes a line-oriented stdin contract. The backend uses the native executable when `SCORING_ENGINE_PATH` is configured; the Python fallback now applies the same difficulty, mastery-gap, prerequisite-readiness multiplier, and descending ordering contract.
 - Roadmap estimates are never capped to one day. Concepts that exceed remaining daily capacity are split into ordered sessions, persisted plans require capacity for the complete estimate, and previews may show a clearly labeled partial allocation.
 - Course/semester generation, course-profile review, assessment-mode filtering, typed activities, explicit revision time, unavailable weekdays, and mastery feedback are implemented. Their academic workload quality remains subject to APP-04 review.
-- Stored syllabus copies are processed into bounded, page-tagged text; a conservative unit/module/chapter parser creates source-aware topic candidates and links them to a syllabus version. The baseline does not infer prerequisite edges from headings or ordering. Topic quality and completeness still require review against the applicable RVCE syllabus.
-- Historical exam imports accept text or PDF, preserve Part A quiz items and Part B main questions separately, associate prompts only with verified same-course concepts through the v2 matcher, and calculate topic frequency/rankings from verified main questions only. The archive reports quiz counts separately.
+- Stored syllabus copies are processed into bounded, page-tagged text; a conservative unit/module/chapter parser accepts common PDF punctuation and parenthesized hour variants, keeps the printed unit number as a stable grouping key, retains a unit title as a source-aware topic, and merges an immediately repeated heading as a continuation. The baseline does not infer prerequisite edges from headings or ordering. Topic quality and completeness still require review against the applicable RVCE syllabus.
+- Historical exam imports accept text or PDF, preserve Part A quiz items and Part B main questions separately, retain the question-start page and assessment type across a page continuation, remove repeated page/Part decorations, associate prompts only with verified same-course concepts through the v2 matcher, and calculate topic frequency/rankings from verified main questions only. The archive reports quiz counts separately.
 - The historical-question topic association is best-effort and must be evaluated against RVCE papers before its frequency totals are treated as authoritative. Scanned PDFs require OCR to be enabled.
 - AI-generated website recommendations for concepts are deferred. A provider, server-side key configuration, URL verification policy, and recommendation-quality evaluation remain future work.
 - Background document processing, bounded PDF/OCR extraction, computed matching evaluation, and native scorer integration are implemented. External embeddings or model serving are not selected. Introducing one requires an authorized labeled dataset, model/license/version record, offline fallback, privacy and threat review, before/after evaluation, and rollback criteria.

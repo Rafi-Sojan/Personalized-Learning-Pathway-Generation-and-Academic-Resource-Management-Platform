@@ -2,10 +2,10 @@
 
 **Document ID:** ILR-DOC-001
 **System:** Intelligent Learning Roadmap
-**Version:** 3.0
+**Version:** 3.2
 **Status:** Implementation-complete development baseline
 **Owner:** Project maintainer
-**Last reviewed:** 2026-11-10
+**Last reviewed:** 2026-11-25
 
 ## 1. Purpose
 
@@ -33,6 +33,7 @@ The repository contains a broad development implementation. The learner can crea
 | Privacy impact assessment | ILR-PIA-001 | Personal-data flows, risks, rights, and approvals |
 | Service-level objectives | ILR-SLO-001 | Reliability targets, metrics, and alert conditions |
 | Operational readiness | ILR-OPS-002 | Release handoff controls, operator acceptance, and evidence package |
+| Staging and release evidence | ILR-OPS-003 | Candidate-specific operational evidence template |
 | Accessibility and performance acceptance | ILR-FE-002 | Automated and manual frontend acceptance criteria |
 | Security acceptance | ILR-SEC-002 | Independent security testing and approval record |
 | Release acceptance | ILR-REL-002 | Evidence-based production approval template |
@@ -57,6 +58,7 @@ Changes to authentication, authorization, persistence, uploads, roadmap generati
 2. A corresponding test or verification record.
 3. An update to `docs/requirements-traceability.md` when requirement coverage changes.
 4. A security review for changes affecting trust boundaries, secrets, personal data, or file processing.
+5. A unique `Document ID` declaration for every controlled Markdown record. `scripts/verify_release.py` rejects absent, multiple, or duplicate IDs across `docs/`.
 
 Generated files, local environment files, credentials, uploads, caches, and build products are not controlled design artifacts and must remain excluded by `.gitignore`.
 

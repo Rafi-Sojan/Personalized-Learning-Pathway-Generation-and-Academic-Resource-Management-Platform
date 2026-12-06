@@ -10,6 +10,8 @@ __pycache__/
 *.pyd
 *.so
 .venv/
+.venv-*/
+review-packets/
 venv/
 env/
 .pytest_cache/
@@ -34,6 +36,7 @@ dist/
 
 # Native build output
 build/
+scoring-engine/build*/
 cmake-build-*/
 *.obj
 *.o

@@ -1,9 +1,9 @@
 # Database Design Specification
 
 **Document ID:** ILR-DB-001
-**Version:** 2.9
+**Version:** 3.0
 **Status:** Implementation-complete development baseline
-**Last reviewed:** 2026-11-10
+**Last reviewed:** 2026-11-25
 
 ## 1. Authority and persistence
 
@@ -32,6 +32,7 @@ Users own courses. A course may carry an RVCE `program_code`, `scheme_year`, and
 - A learner may have one subject code per branch/scheme/semester scope and one materialized course per verified catalog row. Personal workspaces do not satisfy or mutate academic catalog verification.
 - Concepts with no `syllabus_version_id` are legacy or manually created records; syllabus maps, roadmap generation, and inferred past-paper attribution use only concepts with source syllabus provenance.
 - Matcher metadata shall contain bounded decision evidence and candidate identifiers without duplicating question prompt text. It cannot bypass `pending_review` or create frequency evidence on its own.
+- Migration `0015_exam_source_identity` indexes a nullable question-import fingerprint. New imports set it. Legacy rows retain the exact-match import check until a correction captures their pre-edit identity. The fingerprint stays stable through subsequent edits. Downgrading removes the fingerprint index and values and retains the corrected question data.
 - `BE-UNMAPPED` RVCE first-year rows are excluded from learner catalog and enrollment queries. An administrator must map the record to an RVCE program before approval; duplicate branch identities are rejected.
 - Account deletion removes plan children, progress and attempts, historical questions, syllabus records, mappings, prerequisites, resources, concepts, syllabus versions, courses, audit actor rows, and the user in dependency-safe order. Surviving mapping reviews by the deleted user are anonymized.
 
@@ -47,4 +48,4 @@ Private syllabus copies are stored under `storage/uploads` using generated serve
 
 Production must define database backup frequency, retention, encryption, restore testing, and recovery objectives. Redis data is non-authoritative and may be rebuilt; database and private file storage are authoritative and must be backed up consistently.
 
-The 2026-11-07 schema consistency check covered the pre-roadmap-v3 16-table/45-index schema and migration `0013`. The 2026-11-10 reference snapshot retains 16 tables and declares 48 named indexes after `0014`. Python compilation and controlled-artifact verification passed locally; fresh upgrade, downgrade to `0013`, re-upgrade, model/snapshot comparison, and PostgreSQL application are CI/candidate gates and must not be recorded as passed until observed in a compatible dependency environment.
+The 2026-11-25 SQLite checks upgraded a new database through `0015`, downgraded to `0013`, and returned to head. A separate check kept a seeded historical question and its reviewed marks through the `0015` downgrade and re-upgrade. Use a verified backup to preserve the original fingerprints during a production rollback. PostgreSQL schema application remains a candidate check.

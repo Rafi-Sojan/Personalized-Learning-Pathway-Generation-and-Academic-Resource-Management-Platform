@@ -6,6 +6,13 @@ type RoadmapListProps = {
   onUpdate?: (item: RoadmapItem, status: 'planned' | 'completed' | 'skipped', masteryScore?: number) => Promise<void>
 }
 
+/** Render a date-only API value as a local calendar day instead of parsing it as UTC. */
+function formatScheduledDate(scheduledDate: string) {
+  const [year, month, day] = scheduledDate.split('-').map(Number)
+  if (!year || !month || !day) return scheduledDate
+  return new Date(year, month - 1, day).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
+}
+
 /** Show typed study sessions with source context, evidence, and optional completion feedback. */
 export function RoadmapList({ items, onUpdate }: RoadmapListProps) {
   const [scores, setScores] = useState<Record<string, string>>({})
@@ -35,6 +42,6 @@ export function RoadmapList({ items, onUpdate }: RoadmapListProps) {
       {onUpdate && item.status !== 'completed' && <div className="session-completion"><label>Mastery <span className="optional-label">optional on completion</span><input aria-label={`Mastery score for ${item.concept_name}`} type="number" min="0" max="100" value={scores[item.id] ?? ''} onChange={(event) => setScores((current) => ({ ...current, [item.id]: event.target.value }))} /></label><button className="secondary" type="button" disabled={busyId === item.id} onClick={() => void update(item, 'completed')}>{busyId === item.id ? 'Saving…' : 'Mark complete'}</button>{item.status === 'planned' ? <button className="secondary" type="button" disabled={busyId === item.id} onClick={() => void update(item, 'skipped')}>Skip</button> : <button className="secondary" type="button" disabled={busyId === item.id} onClick={() => void update(item, 'planned')}>Restore</button>}</div>}
       {item.status === 'completed' && <div className="session-completion"><small className="completion-label">Session completed · the concept closes after all of its sessions are complete</small>{onUpdate && <button className="secondary" type="button" disabled={busyId === item.id} onClick={() => void update(item, 'planned')}>Reopen</button>}</div>}
     </div>
-    <time>{new Date(item.scheduled_date).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}<br /><span>{item.minutes} min</span></time>
+    <time>{formatScheduledDate(item.scheduled_date)}<br /><span>{item.minutes} min</span></time>
   </div>)}</div>
 }

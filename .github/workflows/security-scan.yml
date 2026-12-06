@@ -8,12 +8,11 @@ on:
 
 permissions:
   contents: read
-  security-events: write
 
 jobs:
-  dependency-and-container-scan:
+  python-audit:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 10
     steps:
       - name: Check out repository
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
@@ -31,9 +30,22 @@ jobs:
 
       - name: Audit Python dependencies
         run: |
-          python -m pip install --upgrade pip pip-audit
-          pip-audit -r backend/requirements.txt -r backend/requirements-ocr.txt -r backend/requirements-storage.txt -r ml/requirements.txt
+          python -m pip install pip-audit==2.10.1
+          pip-audit -r backend/requirements.txt -r backend/requirements-ocr.txt -r backend/requirements-storage.txt -r ml/requirements.txt --format json --output python-audit.json
 
+      - name: Retain Python advisory report
+        if: always()
+        uses: actions/upload-artifact@65462800fd760344b1a7b4382951275a0abb4808 # v4.6.2
+        with:
+          name: python-advisories
+          path: python-audit.json
+
+  npm-audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
       - name: Set up Node.js
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
@@ -44,50 +56,97 @@ jobs:
       - name: Audit Node dependencies
         working-directory: frontend
         run: |
-          npm install --global npm@11.21.1
-          npm ci
-          npm audit --audit-level=high
+          npm install --global npm@11.21.1 --ignore-scripts
+          npm audit --package-lock-only --audit-level=high --json > npm-audit.json
 
-      - name: Build backend image
-        run: docker build --tag intelligent-learning-roadmap-backend:ci -f backend/Dockerfile .
-
-      - name: Build frontend image
-        run: docker build --tag intelligent-learning-roadmap-frontend:ci frontend
-
-      - name: Scan backend image
-        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
-        with:
-          image-ref: intelligent-learning-roadmap-backend:ci
-          format: table
-          severity: CRITICAL,HIGH
-          ignore-unfixed: true
-          exit-code: '1'
-
-      - name: Scan frontend image
-        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
-        with:
-          image-ref: intelligent-learning-roadmap-frontend:ci
-          format: table
-          severity: CRITICAL,HIGH
-          ignore-unfixed: true
-          exit-code: '1'
-
-      - name: Generate backend SBOM
-        uses: anchore/sbom-action@f325610c9f50a54015d37c8d16cb3b0e2c8f4de0 # v0.18.0
-        with:
-          image: intelligent-learning-roadmap-backend:ci
-          artifact-name: backend-sbom.spdx.json
-          output-file: backend-sbom.spdx.json
-
-      - name: Generate frontend SBOM
-        uses: anchore/sbom-action@f325610c9f50a54015d37c8d16cb3b0e2c8f4de0 # v0.18.0
-        with:
-          image: intelligent-learning-roadmap-frontend:ci
-          artifact-name: frontend-sbom.spdx.json
-          output-file: frontend-sbom.spdx.json
-
-      - name: Upload SBOMs
+      - name: Retain npm advisory report
+        if: always()
         uses: actions/upload-artifact@65462800fd760344b1a7b4382951275a0abb4808 # v4.6.2
         with:
-          name: container-sboms
-          path: '*-sbom.spdx.json'
+          name: npm-advisories
+          path: frontend/npm-audit.json
+
+  image-scan:
+    name: Image scan and SBOM (${{ matrix.target }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: backend
+            dockerfile: backend/Dockerfile
+            context: .
+          - target: backend-ocr
+            dockerfile: backend/Dockerfile.ocr
+            context: .
+          - target: frontend
+            dockerfile: frontend/Dockerfile
+            context: frontend
+    env:
+      SCAN_IMAGE: intelligent-learning-roadmap-${{ matrix.target }}:ci
+      TRIVY_DISABLE_TELEMETRY: 'true'
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: Build release image
+        id: build
+        env:
+          DOCKERFILE: ${{ matrix.dockerfile }}
+          BUILD_CONTEXT: ${{ matrix.context }}
+        run: |
+          docker build --tag "$SCAN_IMAGE" -f "$DOCKERFILE" "$BUILD_CONTEXT"
+          docker image inspect "$SCAN_IMAGE" --format '{{.Id}}' > image-id.txt
+
+      - name: Gate on fixable high and critical findings
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          version: v0.77.0
+          image-ref: ${{ env.SCAN_IMAGE }}
+          scanners: vuln
+          format: json
+          output: trivy-fixable.json
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          exit-code: '1'
+
+      - name: Record high and critical advisories including unfixed findings
+        if: always() && steps.build.outcome == 'success'
+        run: |
+          trivy image --cache-dir "$GITHUB_WORKSPACE/.cache/trivy" --skip-db-update \
+            --skip-java-db-update --offline-scan --scanners vuln --severity CRITICAL,HIGH --format json \
+            --output trivy-all-high-critical.json "$SCAN_IMAGE"
+
+      - name: Generate image SBOM
+        if: always() && steps.build.outcome == 'success'
+        env:
+          SBOM_PATH: ${{ matrix.target }}-sbom.spdx.json
+        run: |
+          trivy image --cache-dir "$GITHUB_WORKSPACE/.cache/trivy" --skip-db-update \
+            --skip-java-db-update --offline-scan --format spdx-json --output "$SBOM_PATH" "$SCAN_IMAGE"
+
+      - name: Retain image scan and SBOM
+        if: always()
+        uses: actions/upload-artifact@65462800fd760344b1a7b4382951275a0abb4808 # v4.6.2
+        with:
+          name: container-evidence-${{ matrix.target }}
+          path: |
+            image-id.txt
+            trivy-fixable.json
+            trivy-all-high-critical.json
+            *-sbom.spdx.json
+
+  dependency-and-container-scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    if: always()
+    needs: [python-audit, npm-audit, image-scan]
+    steps:
+      - name: Require all dependency and image gates
+        env:
+          PYTHON_AUDIT: ${{ needs.python-audit.result }}
+          NPM_AUDIT: ${{ needs.npm-audit.result }}
+          IMAGE_SCAN: ${{ needs.image-scan.result }}
+        run: |
+          printf 'Python: %s\nnpm: %s\nImages: %s\n' "$PYTHON_AUDIT" "$NPM_AUDIT" "$IMAGE_SCAN"
+          test "$PYTHON_AUDIT" = success && test "$NPM_AUDIT" = success && test "$IMAGE_SCAN" = success

@@ -6,7 +6,9 @@ This directory contains the repository-owned Prometheus scrape and alert baselin
 
 Mount `prometheus.yml` and `alert-rules.yml` into Prometheus, keep the API and Prometheus on a private network, and configure bearer authentication through the deployment secret manager when `METRICS_AUTH_TOKEN` is enabled. Do not commit a token or embed a production secret in this directory.
 
-The API metrics cover request/status counters and in-process worker outcomes. Durable queue state is available to authorized operators at `/api/v1/admin/processing`; a production deployment should add a scheduled authenticated probe or exporter for retryable, failed, and stale resources.
+The API exposes route-level HTTP counters and gauges sourced from PostgreSQL. `roadmap_document_resources` includes zero values for empty workflow states, and `roadmap_document_oldest_active_start_seconds` is zero when no lease is active. A nonzero lease age is compared with `roadmap_document_worker_lease_seconds`. The failure rule stays active while terminal failures remain in the database. Authorized administrators can inspect the same state at `/api/v1/admin/processing`.
+
+Run `promtool test rules monitoring/alert-rules.test.yml` to check worker alert timing and empty-queue behavior. This exercises rule evaluation with synthetic metrics.
 
 ## Alert ownership
 

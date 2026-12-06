@@ -57,6 +57,15 @@ export function Courses() {
     if (availableSchemes.length && !availableSchemes.includes(schemeYear)) setSchemeYear(availableSchemes[availableSchemes.length - 1])
   }, [availableSchemes, schemeYear])
 
+  /** Clear creation-only fields after the server has created the private workspace. */
+  function clearSubjectForm() {
+    setCode('')
+    setTitle('')
+    setDescription('')
+    setSyllabusFile(null)
+    if (fileInput.current) fileInput.current.value = ''
+  }
+
   /** Persist the subject first, then attach the optional private syllabus PDF. */
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -66,11 +75,15 @@ export function Courses() {
     setMessage('')
     setCreatedCourseId('')
     try {
+      const selectedSyllabus = syllabusFile
       const created = await createCourse({ code, title, description, program_code: programCode, scheme_year: schemeYear, semester })
       setCreatedCourseId(created.id)
-      if (syllabusFile) {
+      // The course is durable even if its optional document fails. Clearing now
+      // prevents a retry from submitting a duplicate subject instead of using its link.
+      clearSubjectForm()
+      if (selectedSyllabus) {
         try {
-          await uploadSyllabusSource(created.id, syllabusFile)
+          await uploadSyllabusSource(created.id, selectedSyllabus)
         } catch (reason) {
           setError(`Subject created, but the syllabus copy was not attached: ${reason instanceof Error ? reason.message : 'upload failed'}`)
           setCourses(await getCourses())
@@ -78,12 +91,7 @@ export function Courses() {
         }
       }
       setCourses(await getCourses())
-      setMessage(syllabusFile ? 'Subject and syllabus copy added. Continue to extraction and topic review.' : 'Subject added. You can attach its syllabus copy now or later.')
-      setCode('')
-      setTitle('')
-      setDescription('')
-      setSyllabusFile(null)
-      if (fileInput.current) fileInput.current.value = ''
+      setMessage(selectedSyllabus ? 'Subject and syllabus copy added. Continue to extraction and topic review.' : 'Subject added. You can attach its syllabus copy now or later.')
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'Unable to add subject')
     } finally {
@@ -120,7 +128,7 @@ export function Courses() {
         <h2>{course.title}</h2>
         <p>{course.description || 'No personal description added.'}</p>
         <div className="course-meta"><span>{scopeLabel(course)}</span><span>{course.concept_count} mapped topics</span><span>{syllabusLabel(course)}</span></div>
-        <div className="course-actions"><Link to={`/syllabus?course_id=${encodeURIComponent(course.id)}`}>{course.syllabus_source_count ? 'Manage syllabus' : 'Add syllabus'}</Link><Link to="/concepts">Concept map</Link><Link to="/exams">Question papers</Link></div>
+        <div className="course-actions"><Link to={`/syllabus?course_id=${encodeURIComponent(course.id)}`}>{course.syllabus_source_count ? 'Manage syllabus' : 'Add syllabus'}</Link><Link to={`/concepts?course_id=${encodeURIComponent(course.id)}`}>Concept map</Link><Link to={`/exams?course_id=${encodeURIComponent(course.id)}`}>Question papers</Link></div>
       </article>)}</div>
       {!loading && !courses.length && <p className="empty-state">No subjects yet. Use the form above to create a private subject workspace, or add approved records from the verified RVCE catalog.</p>}
     </section>

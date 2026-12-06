@@ -1,0 +1,58 @@
+rule_files:
+  - alert-rules.yml
+evaluation_interval: 1m
+
+tests:
+  - name: Persisted failure and an overdue active lease
+    interval: 1m
+    input_series:
+      - series: 'roadmap_document_resources{state="failed",job="learning-roadmap-api",instance="backend:8000"}'
+        values: '1+0x10'
+      - series: 'roadmap_document_oldest_active_start_seconds{job="learning-roadmap-api",instance="backend:8000"}'
+        values: '1+0x10'
+      - series: 'roadmap_document_worker_lease_seconds{job="learning-roadmap-api",instance="backend:8000"}'
+        values: '120+0x10'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: LearningRoadmapDocumentFailures
+        exp_alerts: []
+      - eval_time: 6m
+        alertname: LearningRoadmapDocumentFailures
+        exp_alerts:
+          - exp_labels:
+              state: failed
+              job: learning-roadmap-api
+              instance: backend:8000
+              severity: warning
+            exp_annotations:
+              summary: Document processing reached terminal failure
+              description: A document is still in terminal failure. Review the processing summary and the resource error.
+      - eval_time: 7m
+        alertname: LearningRoadmapWorkerLeaseExpired
+        exp_alerts: []
+      - eval_time: 8m
+        alertname: LearningRoadmapWorkerLeaseExpired
+        exp_alerts:
+          - exp_labels:
+              job: learning-roadmap-api
+              instance: backend:8000
+              severity: warning
+            exp_annotations:
+              summary: Document worker lease expired
+              description: A claimed document remains active beyond its configured lease timeout.
+  - name: Empty queue without an active lease
+    interval: 1m
+    input_series:
+      - series: 'roadmap_document_resources{state="failed",job="learning-roadmap-api",instance="backend:8000"}'
+        values: '0+0x10'
+      - series: 'roadmap_document_oldest_active_start_seconds{job="learning-roadmap-api",instance="backend:8000"}'
+        values: '0+0x10'
+      - series: 'roadmap_document_worker_lease_seconds{job="learning-roadmap-api",instance="backend:8000"}'
+        values: '120+0x10'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: LearningRoadmapDocumentFailures
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: LearningRoadmapWorkerLeaseExpired
+        exp_alerts: []

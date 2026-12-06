@@ -1,6 +1,7 @@
 import { lazy, Suspense, useState } from 'react'
 import { BookOpen, BrainCircuit, ChevronRight, CircleUserRound, Compass, FileText, Home, Library, Menu, Route, Settings, ShieldCheck, X } from 'lucide-react'
 import { BrowserRouter, Link, Navigate, Route as AppRoute, Routes, useLocation } from 'react-router-dom'
+import { readStoredUser } from './services/auth'
 const Dashboard = lazy(() => import('./pages/Dashboard').then((module) => ({ default: module.Dashboard })))
 const Courses = lazy(() => import('./pages/Courses').then((module) => ({ default: module.Courses })))
 const ConceptMap = lazy(() => import('./pages/ConceptMap').then((module) => ({ default: module.ConceptMap })))
@@ -25,7 +26,7 @@ function Loading() { return <main aria-live="polite">Loading…</main> }
 function AppShell() {
   const location = useLocation(); const [open, setOpen] = useState(false)
   const page = (location.pathname.replace('/', '') || 'dashboard') as Page
-  const storedUser = localStorage.getItem('user'); const user = storedUser ? JSON.parse(storedUser) as { role?: string; name?: string } : {}
+  const user = readStoredUser()
   const role = user.role
   const initials = (user.name ?? 'Learner').split(/\s+/).filter(Boolean).slice(0, 2).map((part) => part[0]).join('').toUpperCase()
   const visibleNavigation = role === 'admin' ? [...navigation, { id: 'admin' as Page, label: 'Administration', icon: ShieldCheck }] : navigation

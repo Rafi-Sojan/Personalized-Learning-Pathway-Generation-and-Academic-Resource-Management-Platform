@@ -1,9 +1,9 @@
 # Service-Level Objectives and Observability
 
 **Document ID:** ILR-SLO-001  
-**Version:** 1.0  
+**Version:** 1.2
 **Status:** Development baseline  
-**Last reviewed:** 2026-10-28
+**Last reviewed:** 2026-12-06
 
 ## 1. Initial objectives
 
@@ -18,7 +18,7 @@
 
 ## 2. Observability contract
 
-The API exposes `/health` for liveness, `/health/ready` for database/Redis readiness, and `/metrics` for Prometheus-compatible request, status, and in-process document-worker counters. Durable worker state is exposed through the admin processing summary because the standalone worker has its own process memory. Metrics paths are normalized to avoid unbounded UUID label cardinality, and `METRICS_AUTH_TOKEN` can require bearer authentication. Metrics should be kept on a private network and scraped by the deployment monitor. Request logs include request IDs but exclude credentials, tokens, and document contents.
+The API exposes `/health` for liveness and `/health/ready` for database and Redis readiness. The protected `/metrics` endpoint includes HTTP counters by route template and gauges for durable document state and lease age across worker processes. The availability/latency acceptance probe requires the JSON status `ready` on every successful response. `ready-with-redis-fallback` is degraded service. Keep the scrape path on a private network and supply the bearer token through the deployment secret manager.
 
 ## 3. Alert conditions
 

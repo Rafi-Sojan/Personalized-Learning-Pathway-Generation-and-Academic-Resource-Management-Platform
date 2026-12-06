@@ -1,8 +1,8 @@
-FROM python:3.12-slim
+FROM python:3.12.16-slim-trixie@sha256:37fc60d303cb9294d3718b5b48998a0210bb1c73611c1399ef5eb7964c0536e5
 
-# Install current Debian security updates for zlib.
+# Apply Debian security updates to the installed TLS and compression libraries.
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends --only-upgrade zlib1g \
+    && apt-get install -y --no-install-recommends --only-upgrade libssl3t64 libzstd1 openssl openssl-provider-legacy zlib1g \
     && rm -rf /var/lib/apt/lists/*
 
 ENV PYTHONDONTWRITEBYTECODE=1 \

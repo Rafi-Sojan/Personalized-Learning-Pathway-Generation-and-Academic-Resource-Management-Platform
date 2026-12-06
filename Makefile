@@ -1,15 +1,21 @@
 PYTHON ?= python
 
-.PHONY: install backend frontend test quality security cpp compose-up compose-down migrate evaluate validate-rvce extract-rvce release-verify load-test clean
+.PHONY: environment release-environment install backend frontend test quality security cpp compose-up compose-down migrate evaluate validate-rvce extract-rvce release-verify load-test clean
 
-install:
+environment:
+	$(PYTHON) scripts/check_environment.py
+
+release-environment:
+	$(PYTHON) scripts/check_release_environment.py
+
+install: environment
 	$(PYTHON) -m pip install -r backend/requirements.txt -r ml/requirements.txt
 
 backend:
-	uvicorn app.main:app --reload --app-dir backend
+	$(PYTHON) -m uvicorn app.main:app --reload --app-dir backend
 
 frontend:
-	cd frontend && npm install && npm run dev
+	cd frontend && npm ci && npm run dev
 
 compose-up:
 	docker compose up --build
@@ -18,16 +24,16 @@ compose-down:
 	docker compose down
 
 migrate:
-	alembic -c backend/alembic.ini upgrade head
+	$(PYTHON) -m alembic -c backend/alembic.ini upgrade head
 
-test:
-	pytest backend/tests ml/tests tests
+test: environment
+	$(PYTHON) -m pytest backend/tests ml/tests tests
 
-quality:
-	python -m compileall -q backend ml tests scripts
-	python -m ruff check backend ml tests
-	python -m mypy backend/app --ignore-missing-imports
-	pytest backend/tests ml/tests tests
+quality: environment
+	$(PYTHON) -m compileall -q backend ml tests scripts
+	$(PYTHON) -m ruff check backend ml tests
+	$(PYTHON) -m mypy backend/app --ignore-missing-imports
+	$(PYTHON) -m pytest backend/tests ml/tests tests
 	cd frontend && npm ci && npm run build && npm audit --audit-level=high
 
 security:

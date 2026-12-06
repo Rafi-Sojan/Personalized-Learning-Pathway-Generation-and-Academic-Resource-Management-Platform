@@ -1,6 +1,8 @@
 import hashlib
+import logging
 import math
 import uuid
+from collections import Counter
 from pathlib import Path
 
 from fastapi import APIRouter, BackgroundTasks, Depends, File, HTTPException, Query, Request, UploadFile
@@ -16,13 +18,14 @@ from app.infrastructure.rate_limiter import enforce_rate_limit, expensive_limite
 from app.models import Concept, ConceptPrerequisite, Course, Resource as ResourceModel, SyllabusRecord, SyllabusVersion, User
 from app.schemas.learning import Resource
 from app.services.audit import record_event
-from app.services.document_processing import process_resource_by_id
+from app.services.document_processing import process_resource_by_id, queue_document_processing
 from app.services.storage import storage
 from app.services.syllabus_service import SyllabusTopic, extract_course_profile, extract_prerequisite_candidates, extract_syllabus_facts, extract_syllabus_topics, select_syllabus_course_section
 from ml.concept_mapping.concept_identity import SourceConceptIdentity, source_concept_identity, unique_name_keys
 from ml.concept_mapping.text_cleaner import canonical_key, clean_text
 
 router = APIRouter()
+logger = logging.getLogger(__name__)
 
 
 class SyllabusRequest(BaseModel):
@@ -168,18 +171,26 @@ async def upload_syllabus_source(
     if not data.startswith(b"%PDF-"):
         raise HTTPException(status_code=415, detail="Uploaded content is not a valid PDF")
     source_key = f"syllabus-{uuid.uuid4()}.pdf"
-    storage.put_bytes(source_key, data, content_type="application/pdf")
-    resource = ResourceModel(
-        course_id=course_id,
-        title=Path(file.filename or "syllabus.pdf").name[:240],
-        kind="syllabus_pdf",
-        storage_key=source_key,
-        checksum=hashlib.sha256(data).hexdigest(),
-        processing_status="uploaded",
-    )
-    db.add(resource)
-    db.commit()
-    db.refresh(resource)
+    try:
+        storage.put_bytes(source_key, data, content_type="application/pdf")
+        resource = ResourceModel(
+            course_id=course_id,
+            title=Path(file.filename or "syllabus.pdf").name[:240],
+            kind="syllabus_pdf",
+            storage_key=source_key,
+            checksum=hashlib.sha256(data).hexdigest(),
+            processing_status="uploaded",
+        )
+        db.add(resource)
+        db.commit()
+        db.refresh(resource)
+    except Exception:
+        db.rollback()
+        try:
+            storage.delete(source_key)
+        except Exception:
+            logger.exception("Failed to remove uncommitted syllabus object: %s", source_key)
+        raise
     redis_cache.delete(f"courses:{current_user.id}")
     return Resource.model_validate(resource)
 
@@ -191,20 +202,14 @@ def process_syllabus_source(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> Resource:
-    """Extract text from one stored syllabus PDF using the existing document worker."""
+    """Queue extraction of a stored syllabus PDF using the configured processing mode."""
     resource = _owned_syllabus(resource_id, current_user, db)
     if not resource.storage_key:
         raise HTTPException(status_code=422, detail="Syllabus PDF storage is unavailable")
-    resource.processing_status = "queued"
-    resource.processing_attempts = 0
-    resource.processing_error = None
-    resource.processing_started_at = None
-    resource.processing_next_attempt_at = None
-    resource.processed_at = None
-    db.commit()
-    db.refresh(resource)
+    queued = queue_document_processing(resource, db)
     redis_cache.delete(f"courses:{current_user.id}")
-    background_tasks.add_task(process_resource_by_id, resource.id)
+    if queued and settings.document_processing_mode == "background":
+        background_tasks.add_task(process_resource_by_id, resource.id)
     return Resource.model_validate(resource)
 
 
@@ -268,6 +273,11 @@ def generate_concept_map_from_syllabus(
             concept.unit_sequence = None
             concept.source_page = None
     unique_source_names = unique_name_keys(topic.name for topic in topics)
+    source_identities = {source_concept_identity(topic.name, topic.unit_label, topic.parent_label) for topic in topics}
+    wrapped_identities = Counter(
+        source_concept_identity(topic.legacy_wrapped_name, topic.unit_label, topic.parent_label)
+        for topic in topics if topic.legacy_wrapped_name
+    )
     claimed_existing: set[str] = set()
     current_entries: list[tuple[SyllabusTopic, Concept]] = []
     topics_per_unit: dict[str, int] = {}
@@ -295,6 +305,17 @@ def generate_concept_map_from_syllabus(
         # reused across syllabus versions to preserve learner progress when the
         # publisher moved it to another unit.
         matched_concept = exact_candidates[0] if len(exact_candidates) == 1 else None
+        if not exact_candidates and topic.legacy_wrapped_name:
+            legacy_identity = source_concept_identity(topic.legacy_wrapped_name, topic.unit_label, topic.parent_label)
+            legacy_matches = existing_by_identity.get(legacy_identity, [])
+            # A one-to-one repair of an extracted line break should retain
+            # the concept ID relied on by existing plans and question reviews.
+            if (
+                legacy_identity not in source_identities and wrapped_identities[legacy_identity] == 1
+                and len(legacy_matches) == 1 and legacy_matches[0].id not in claimed_existing
+            ):
+                matched_concept = legacy_matches[0]
+                matched_concept.name = topic.name[:200]
         if matched_concept is None and canonical_key(topic.name) in unique_source_names and len(name_candidates) == 1:
             matched_concept = name_candidates[0]
         if matched_concept is not None:

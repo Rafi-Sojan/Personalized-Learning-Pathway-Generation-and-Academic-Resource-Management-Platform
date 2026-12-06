@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from bisect import bisect_right
 from dataclasses import dataclass, field
 
 
@@ -12,9 +13,17 @@ _COURSE_CODE_LINE = re.compile(rf"\bCOURSE\s+CODE\s*:?\s*({_CODE_TOKEN})\b", re.
 _COURSE_CODE_PREFIX = re.compile(r"\bCOURSE\s+CODE\s*:?", re.IGNORECASE)
 _PARENTHESIZED_CODE = re.compile(rf"\(({_CODE_TOKEN})\)", re.IGNORECASE)
 _STANDALONE_CODE = re.compile(rf"^\s*({_CODE_TOKEN})\s*$", re.IGNORECASE)
+_UNIT_PREFIX = r"(?:UNIT|MODULE|CHAPTER)\s*[-–—�\s]*"
+_UNIT_HOURS = r"\(?\s*(\d+(?:\.\d+)?)\s*(?:HRS?\.?|HOURS?)\s*\)?"
 _UNIT_HEADING = re.compile(
-    r"^\s*(?:UNIT|MODULE|CHAPTER)\s*[-–—�\s]*\s*([IVXLCDM]+|\d+)"
-    r"\s*[:.]?\s*(.*?)\s*(?:(\d+(?:\.\d+)?)\s*(?:HRS?|HOURS?))?\s*[.]?\s*$",
+    rf"^\s*{_UNIT_PREFIX}([IVXLCDM]+|\d+)(?!\w)"
+    rf"\s*[:.]?\s*(.*?)\s*(?:{_UNIT_HOURS})?\s*[.]?\s*$",
+    re.IGNORECASE,
+)
+_UNIT_PREFIX_ONLY = re.compile(_UNIT_PREFIX, re.IGNORECASE)
+_UNIT_HOURS_ONLY = re.compile(rf"{_UNIT_HOURS}\s*\.?", re.IGNORECASE)
+_UNIT_CONTINUATION_TITLE = re.compile(
+    r"^\(?\s*(?:continued|contd\.?|cont\.?|continued\s+from\s+(?:the\s+)?previous\s+page)\s*\)?$",
     re.IGNORECASE,
 )
 _LEADING_MARKER = re.compile(r"^\s*(?:(?:\d+(?:\.\d+)*|[a-zA-Z][.)]|[-•▪◦])\s*[.)\-:]?\s*)+")
@@ -32,6 +41,7 @@ _TOPIC_STOP = re.compile(
 _TOPIC_HEADING = re.compile(
     r"(?:^|\n|(?<=[.;])\s+|(?<=,)\s+)([A-Z][A-Za-z0-9/&()'’+\- \t]{2,90}?):\s*"
 )
+_TOPIC_DELIMITER = re.compile(r"\s*[,;]\s*|\.\s+(?=[A-Z])")
 
 
 @dataclass(frozen=True)
@@ -45,6 +55,7 @@ class SyllabusTopic:
     parent_label: str | None = None
     unit_hours: float | None = None
     unit_sequence: int | None = None
+    legacy_wrapped_name: str | None = None
 
 
 @dataclass(frozen=True)
@@ -138,6 +149,11 @@ class _UnitBlock:
     hours: float | None
     sequence: int | None = None
     lines: list[tuple[str, int | None]] = field(default_factory=list)
+
+
+def _is_unit_continuation_title(title: str) -> bool:
+    """Recognize a repeated unit heading's page-continuation annotation."""
+    return _UNIT_CONTINUATION_TITLE.fullmatch(title.strip(" :-")) is not None
 
 
 def _course_codes_near_line(lines: list[str], index: int) -> tuple[str, ...]:
@@ -238,27 +254,29 @@ def _clean_profile_line(value: str) -> str:
 
 
 def _coalesced_lines(text: str) -> list[str]:
-    """Join unit labels split across PDF text columns while preserving page-marker boundaries."""
+    """Join wrapped labels and hour cells without consuming teaching lines or crossing pages."""
     source = text.splitlines()
     result: list[str] = []
     index = 0
     while index < len(source):
         line = _clean_profile_line(source[index])
-        if re.match(r"^Unit(?:\s*[-–—]\s*[IVXLCDM\d]+)?\s*$", line, re.I):
-            fragments = [line]
-            cursor = index + 1
-            while cursor < len(source) and cursor <= index + 3 and not _PAGE_MARKER.match(source[cursor]):
-                fragments.append(_clean_profile_line(source[cursor]))
+        cursor = index + 1
+        if _UNIT_PREFIX_ONLY.fullmatch(line) and cursor < len(source):
+            combined = f"{line} {_clean_profile_line(source[cursor])}"
+            if _UNIT_HEADING.fullmatch(combined):
+                line = combined
                 cursor += 1
-                if re.search(r"\b(?:Hrs?|Hours?)\b", " ".join(fragments), re.I):
-                    break
-            combined = _clean_profile_line(" ".join(fragments))
-            if _UNIT_HEADING.match(combined):
-                result.append(combined)
-                index = cursor
-                continue
-        result.append(source[index])
-        index += 1
+
+        heading = _UNIT_HEADING.fullmatch(line)
+        if heading and not heading.group(3) and cursor < len(source):
+            hours = _clean_profile_line(source[cursor])
+            # A separate hours cell is structural. Ordinary topic text must stay on its own line.
+            if _UNIT_HOURS_ONLY.fullmatch(hours):
+                line = f"{line} {hours}"
+                cursor += 1
+
+        result.append(line if cursor > index + 1 else source[index])
+        index = cursor
     return result
 
 
@@ -372,10 +390,23 @@ def extract_course_profile(text: str, course_code: str = "", course_title: str =
         if unit_match:
             number, raw_title, raw_hours = unit_match.groups()
             title = raw_title.strip(" :-")
+            if _is_unit_continuation_title(title):
+                title = ""
             assessment_scope = "cie_only" if re.search(r"For\s+CIE\s+Only", title, re.I) else "both"
             title = re.sub(r"\(?\s*For\s+CIE\s+Only\s*\)?", "", title, flags=re.I).strip(" :-")
             label = number.upper()
-            units.append(SyllabusUnitProfile(len(units) + 1, label, title, float(raw_hours) if raw_hours else None, page, assessment_scope))
+            if units and units[-1].label == label:
+                previous = units[-1]
+                units[-1] = SyllabusUnitProfile(
+                    previous.sequence,
+                    label,
+                    previous.title or title,
+                    previous.hours if previous.hours is not None else float(raw_hours) if raw_hours else None,
+                    previous.source_page,
+                    "cie_only" if "cie_only" in {previous.assessment_scope, assessment_scope} else "both",
+                )
+            else:
+                units.append(SyllabusUnitProfile(len(units) + 1, label, title, float(raw_hours) if raw_hours else None, page, assessment_scope))
 
     components: list[str] = []
     component_patterns = (
@@ -461,7 +492,7 @@ def extract_syllabus_facts(text: str, limit: int = 500) -> list[SyllabusFact]:
         unit_heading = _UNIT_HEADING.match(line)
         if unit_heading:
             number, title, raw_hours = unit_heading.groups()
-            unit = " ".join(part for part in (number.upper(), title.strip(" :-")) if part)[:120]
+            unit = number.upper()
             hours = float(raw_hours) if raw_hours else None
             identity = ("unit", line.casefold())
             if identity not in seen:
@@ -573,12 +604,20 @@ def extract_syllabus_topics(text: str, limit: int = 300) -> list[SyllabusTopic]:
         heading = _UNIT_HEADING.match(line)
         if heading:
             number, title, raw_hours = heading.groups()
-            normalized_title = _clean_profile_line(title).strip(" :-")
-            label = " ".join(part for part in (number.upper(), normalized_title) if part)[:120]
-            current_block = _UnitBlock(label, float(raw_hours) if raw_hours else None, len(blocks) + 1)
-            blocks.append(current_block)
-            if title.strip() and _valid_topic(title.strip(), ignored):
-                current_block.lines.append((f"{title.strip(' :-')}:", page))
+            # The printed number is the stable unit identity. A heading title is
+            # stored as a source-backed root topic below, not merged into the
+            # unit label used for grouping, filters, and roadmap constraints.
+            label = number.upper()
+            if blocks and blocks[-1].label == label:
+                current_block = blocks[-1]
+                if current_block.hours is None and raw_hours:
+                    current_block.hours = float(raw_hours)
+            else:
+                current_block = _UnitBlock(label, float(raw_hours) if raw_hours else None, len(blocks) + 1)
+                blocks.append(current_block)
+            cleaned_title = title.strip(" :-")
+            if cleaned_title and not _is_unit_continuation_title(cleaned_title) and _valid_topic(cleaned_title, ignored):
+                current_block.lines.append((f"{cleaned_title}:", page))
             continue
 
         if _TOPIC_STOP.match(line):
@@ -612,30 +651,23 @@ def _valid_topic(candidate: str, ignored: set[str]) -> bool:
     )
 
 
-def _append_topic(topics: list[SyllabusTopic], seen: set[str], name: str, unit: str | None, page: int | None, record_type: str, parent: str | None, hours: float | None, sequence: int | None, limit: int) -> None:
+def _append_topic(topics: list[SyllabusTopic], seen: set[str], name: str, unit: str | None, page: int | None, record_type: str, parent: str | None, hours: float | None, sequence: int | None, limit: int, *, legacy_wrapped_name: str | None = None) -> None:
     """Append a unique topic candidate and retain its source hierarchy."""
     normalized = re.sub(r"\s+", " ", name).casefold().strip(" .:-")
     identity = f"{unit or ''}|{parent or ''}|{normalized}"
     if _valid_topic(name, set()) and identity not in seen and len(topics) < limit:
         seen.add(identity)
-        topics.append(SyllabusTopic(name.strip(), unit, page, record_type, parent, hours, sequence))
+        topics.append(SyllabusTopic(name.strip(), unit, page, record_type, parent, hours, sequence, legacy_wrapped_name))
 
 
-def _normalize_topic(value: str) -> str:
+def _normalize_topic(value: str, *, repair_wrap: bool = True) -> str:
     """Remove list markers and OCR spacing artifacts around punctuation from one candidate."""
     value = _LEADING_MARKER.sub("", value).strip(" \t:-•▪◦")
+    if repair_wrap:
+        value = re.sub(r"(?<=[a-z])-[ \t]*\n[ \t]*(?=[a-z])", "", value)
     value = re.sub(r"\s+", " ", value)
     value = re.sub(r"\s+([,.;:)])", r"\1", value)
     return re.sub(r"^(?:and|or)\s+", "", value, flags=re.I).strip(" .:-")
-
-
-def _page_for_heading(lines: list[tuple[str, int | None]], heading: str) -> int | None:
-    """Locate the first source page containing a normalized heading fragment."""
-    needle = re.sub(r"\s+", " ", heading).casefold()
-    for line, page in lines:
-        if needle in re.sub(r"\s+", " ", line).casefold():
-            return page
-    return lines[0][1] if lines else None
 
 
 def _parse_unit_block(block: _UnitBlock, topics: list[SyllabusTopic], seen: set[str], ignored: set[str], limit: int) -> None:
@@ -643,6 +675,14 @@ def _parse_unit_block(block: _UnitBlock, topics: list[SyllabusTopic], seen: set[
     if not block.lines or len(topics) >= limit:
         return
     body = "\n".join(line for line, _ in block.lines)
+    line_starts = [0]
+    for line, _ in block.lines[:-1]:
+        line_starts.append(line_starts[-1] + len(line) + 1)
+
+    def source_page(offset: int) -> int | None:
+        """Resolve a source offset before normalizing wrapped text or repeated labels."""
+        return block.lines[bisect_right(line_starts, offset) - 1][1]
+
     matches = list(_TOPIC_HEADING.finditer(body))
     if not matches:
         for line, page in block.lines:
@@ -664,7 +704,7 @@ def _parse_unit_block(block: _UnitBlock, topics: list[SyllabusTopic], seen: set[
         heading = _normalize_topic(match.group(1))
         if not _valid_topic(heading, ignored):
             continue
-        page = _page_for_heading(block.lines, heading)
+        page = source_page(match.start(1))
         boundary = body[match.start() : match.start(1)]
         preceding = body[: match.start()].rstrip()[-1:] if match.start() else ""
         nested = active_root is not None and "\n" not in boundary and preceding == ","
@@ -676,12 +716,25 @@ def _parse_unit_block(block: _UnitBlock, topics: list[SyllabusTopic], seen: set[
                 active_root = heading
         detail_parent = active_root if is_generic_heading else heading
         details_end = matches[index + 1].start() if index + 1 < len(matches) else len(body)
-        details = re.sub(r"\s*\n\s*", " ", body[match.end() : details_end])
-        for raw_candidate in re.split(r"\s*[,;]\s*|\.\s+(?=[A-Z])", details):
+        details = body[match.end() : details_end]
+        cursor = 0
+        spans: list[tuple[int, str]] = []
+        for delimiter in _TOPIC_DELIMITER.finditer(details):
+            spans.append((cursor, details[cursor:delimiter.start()]))
+            cursor = delimiter.end()
+        spans.append((cursor, details[cursor:]))
+        for offset, raw_candidate in spans:
             candidate = _normalize_topic(raw_candidate)
             if candidate.casefold() in generic_details or not _valid_topic(candidate, ignored):
                 continue
-            _append_topic(topics, seen, candidate, block.label or None, page, "subtopic", detail_parent, block.hours, block.sequence, limit)
+            leading_space = len(raw_candidate) - len(raw_candidate.lstrip())
+            candidate_page = source_page(match.end() + offset + leading_space)
+            legacy_name = _normalize_topic(raw_candidate, repair_wrap=False)
+            _append_topic(
+                topics, seen, candidate, block.label or None, candidate_page, "subtopic",
+                detail_parent, block.hours, block.sequence, limit,
+                legacy_wrapped_name=legacy_name if legacy_name != candidate else None,
+            )
             if len(topics) >= limit:
                 return
 

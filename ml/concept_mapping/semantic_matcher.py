@@ -12,12 +12,13 @@ from collections import Counter
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 import math
+import re
 from typing import Literal
 
 from .text_cleaner import canonical_key, clean_text
 
 
-MATCHER_VERSION = "rvce-hybrid-lexical-v2"
+MATCHER_VERSION = "rvce-hybrid-lexical-v4"
 
 _STOP_WORDS = {
     "a", "an", "and", "are", "as", "at", "be", "briefly", "by", "can", "define",
@@ -26,6 +27,12 @@ _STOP_WORDS = {
     "outline", "show", "state", "the", "to", "using", "what", "when", "where", "which",
     "why", "with", "write",
 }
+_LABEL_DETAIL = re.compile(
+    r"(?:[-–—]\s*(?:intro(?:duction)?|properties|definitions?|problems?|cartesian)\b|"
+    r"\s*\((?:formulae|statements)\s+only\)|\s+for a function of a single variable\b)",
+    re.IGNORECASE,
+)
+_LABEL_TAIL = re.compile(r"\s+(?:methods?|analysis|and problems?)$", re.IGNORECASE)
 
 
 @dataclass(frozen=True)
@@ -113,6 +120,7 @@ class _IndexedConcept:
     name_tokens: tuple[str, ...]
     alias_keys: tuple[str, ...]
     alias_tokens: tuple[tuple[str, ...], ...]
+    source_phrases: tuple[str, ...]
     acronyms: tuple[str, ...]
     context_tokens: tuple[str, ...]
     context_acronyms: tuple[str, ...]
@@ -204,6 +212,58 @@ def _best_character_window(prompt_tokens: Sequence[str], candidate_key: str, can
     return best
 
 
+def _exact_concept_phrases(prompt_key: str, standardized: str, concept: _IndexedConcept) -> tuple[str, ...]:
+    """Return token-bounded names or aliases from one concept that occur in the prompt."""
+    variants = (concept.name_key, *concept.alias_keys)
+    matched = (
+        *(" ".join(topic_tokens(variant)) for variant in variants if _contains_phrase(prompt_key, variant)),
+        *(phrase for phrase in concept.source_phrases if _contains_phrase(standardized, phrase)),
+    )
+    return tuple(filter(None, matched))
+
+
+def _source_phrases(name: str) -> tuple[str, ...]:
+    """Recover multiword methods and subphrases already present in a long printed label."""
+    label = _LABEL_DETAIL.split(name, maxsplit=1)[0]
+    label = _LABEL_TAIL.sub("", label)
+    # Keep the printed hyphen in names such as Gauss-Jordan. A repeated
+    # heading after a dash, as in Rank ...-Rank ..., marks another phrase.
+    leading = re.match(r"^([A-Za-z]+)", label)
+    repeated_heading = rf"|[-–—]\s*(?={re.escape(leading.group(1))}\b)" if leading else ""
+    fragments = [label, *re.split(r"\s+and\s+|\s+or\s+" + repeated_heading, label, flags=re.IGNORECASE)]
+    method = re.search(r"\b(?:by|using)\s+(?:method of\s+)?(.+)$", label, re.IGNORECASE)
+    if method:
+        fragments.append(method.group(1))
+    original = " ".join(topic_tokens(name))
+    variants = dict.fromkeys(" ".join(topic_tokens(fragment)) for fragment in fragments)
+    return tuple(variant for variant in variants if variant != original and len(variant.split()) >= 2)
+
+
+def _contains_distinct_exact_concepts(prompt_key: str, concepts: Sequence[_IndexedConcept]) -> bool:
+    """Detect unrelated exact syllabus phrases that cannot safely share one question mapping."""
+    standardized = " ".join(topic_tokens(prompt_key))
+    matches = [_exact_concept_phrases(prompt_key, standardized, concept) for concept in concepts]
+    for left_index, left_phrases in enumerate(matches):
+        if not left_phrases:
+            continue
+        for right_phrases in matches[left_index + 1 :]:
+            if not right_phrases:
+                continue
+            for left_phrase in left_phrases:
+                for right_phrase in right_phrases:
+                    # A generic parent phrase such as "routing" is contained
+                    # in "distance vector routing" and should not block the
+                    # more specific automatic match. Two non-nested phrases
+                    # describe separate topics, while this data model permits
+                    # only one verified concept per historical-question row.
+                    if not _contains_phrase(left_phrase, right_phrase) and not _contains_phrase(
+                        right_phrase,
+                        left_phrase,
+                    ):
+                        return True
+    return False
+
+
 class ConceptMatcher:
     """Rank a fixed syllabus corpus efficiently and abstain on uncertain results."""
 
@@ -251,6 +311,7 @@ class ConceptMatcher:
             name_tokens=name_tokens,
             alias_keys=alias_keys,
             alias_tokens=alias_tokens,
+            source_phrases=_source_phrases(concept.name),
             acronyms=tuple(dict.fromkeys(filter(None, (primary_acronym, *alias_acronyms, *explicit_acronyms)))),
             context_tokens=context_tokens,
             context_acronyms=tuple(filter(None, (context_acronym,))),
@@ -292,6 +353,7 @@ class ConceptMatcher:
 
         primary_phrase = _contains_phrase(prompt_key, concept.name_key)
         alias_phrase = any(_contains_phrase(prompt_key, alias) for alias in concept.alias_keys)
+        source_phrase = any(_contains_phrase(" ".join(prompt_tokens), variant) for variant in concept.source_phrases)
         prompt_raw_tokens = set(prompt_key.split())
         acronym_match = next((value for value in concept.acronyms if value in prompt_raw_tokens), None)
         phrase = 1.0 if primary_phrase and len(concept.name_tokens) > 1 else 0.76 if primary_phrase else 0.92 if alias_phrase else 0.88 if acronym_match else 0.0
@@ -310,6 +372,10 @@ class ConceptMatcher:
         score = 0.36 * coverage + 0.21 * lexical + 0.21 * phrase + 0.11 * character + 0.11 * context
         if acronym_match:
             score = max(score, 0.78 + 0.06 * context)
+        if source_phrase:
+            # A multiword match from the source can survive long assessment
+            # qualifiers, but competing topics still pass through review.
+            score = max(score, 0.81 + 0.04 * context)
         if coverage >= 0.999 and len(concept.name_tokens) > 1:
             score += 0.04
         if primary_phrase and len(concept.name_tokens) == 1 and len(query) <= 2:
@@ -331,6 +397,8 @@ class ConceptMatcher:
             evidence.append("exact syllabus phrase")
         elif alias_phrase:
             evidence.append("exact alias phrase")
+        if source_phrase:
+            evidence.append("exact phrase within syllabus label")
         if acronym_match:
             evidence.append(f"acronym {acronym_match.upper()}")
         if matched_terms:
@@ -368,7 +436,8 @@ class ConceptMatcher:
         """Accept only a strong, separated first candidate; otherwise explain abstention."""
         if not self._concepts:
             return ConceptMatch("no_candidates", None, "Unmapped", None, None, (), "No verified syllabus concepts are available.")
-        if not _bounded_prompt(prompt, self.config.max_prompt_tokens)[1]:
+        prompt_key, prompt_tokens = _bounded_prompt(prompt, self.config.max_prompt_tokens)
+        if not prompt_tokens:
             return ConceptMatch("no_evidence", None, "Unmapped", None, None, (), "The question contains no meaningful matching terms.")
         candidates = self.rank(prompt)
         if not candidates:
@@ -381,6 +450,11 @@ class ConceptMatcher:
             if best.score >= self.config.high_confidence_score
             else self.config.minimum_margin
         )
+        if _contains_distinct_exact_concepts(prompt_key, self._concepts):
+            return ConceptMatch(
+                "ambiguous", None, "Unmapped", best.score, margin, candidates,
+                "The question contains multiple distinct exact syllabus concepts; review is required.",
+            )
         if best.score < self.config.minimum_score:
             return ConceptMatch(
                 "low_confidence", None, "Unmapped", best.score, margin, candidates,

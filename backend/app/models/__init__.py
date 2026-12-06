@@ -183,6 +183,7 @@ class HistoricalExamQuestion(Base):
     source: Mapped[str] = mapped_column(String(240))
     source_document: Mapped[str] = mapped_column(String(500), default="")
     source_resource_id: Mapped[Optional[str]] = mapped_column(ForeignKey("academic_resources.id"), nullable=True, index=True)
+    import_identity: Mapped[Optional[str]] = mapped_column(String(64), nullable=True, index=True)
     exam_year: Mapped[int] = mapped_column(Integer, index=True)
     prompt: Mapped[str] = mapped_column(Text)
     concept_id: Mapped[Optional[str]] = mapped_column(ForeignKey("concepts.id"), index=True, nullable=True)

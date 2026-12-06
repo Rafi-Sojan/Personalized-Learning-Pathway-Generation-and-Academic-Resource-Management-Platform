@@ -14,8 +14,7 @@ on:
       - 'database/rvce-course-record.schema.json'
       - 'docs/**'
       - 'README.md'
-      - 'context.md'
-      - 'plan.md'
+      - 'context/**'
       - 'scripts/**'
       - '.github/workflows/backend-tests.yml'
   pull_request:
@@ -30,8 +29,7 @@ on:
       - 'database/rvce-course-record.schema.json'
       - 'docs/**'
       - 'README.md'
-      - 'context.md'
-      - 'plan.md'
+      - 'context/**'
       - 'scripts/**'
       - '.github/workflows/backend-tests.yml'
   workflow_dispatch:
@@ -70,7 +68,7 @@ jobs:
       - name: Run mypy checks
         run: python -m mypy backend/app --ignore-missing-imports
 
-      - name: Verify migration 0014 lifecycle on SQLite
+      - name: Verify roadmap and question identity migration lifecycle on SQLite
         env:
           DATABASE_URL: sqlite:////tmp/learning-roadmap-migrations.db
         run: |
@@ -101,7 +99,7 @@ jobs:
     timeout-minutes: 15
     services:
       postgres:
-        image: postgres:16-alpine
+        image: postgres:16.16-alpine3.24@sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d
         env:
           POSTGRES_DB: learning
           POSTGRES_USER: learning
@@ -114,7 +112,7 @@ jobs:
           --health-timeout 5s
           --health-retries 10
       redis:
-        image: redis:7-alpine
+        image: redis:7.4.12-alpine3.22@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
         ports:
           - 6379:6379
         options: >-

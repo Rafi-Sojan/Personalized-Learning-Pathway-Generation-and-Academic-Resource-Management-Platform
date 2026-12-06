@@ -10,6 +10,7 @@ export function RvceCatalog() {
   const [scheme, setScheme] = useState(2025)
   const [semester, setSemester] = useState(1)
   const [availableCourses, setAvailableCourses] = useState<RvceCourseReview[]>([])
+  const [loadedScope, setLoadedScope] = useState('')
   const [coursesLoading, setCoursesLoading] = useState(false)
   const [message, setMessage] = useState('')
   const [submitError, setSubmitError] = useState('')
@@ -17,6 +18,7 @@ export function RvceCatalog() {
   const [enrolledCourseIds, setEnrolledCourseIds] = useState<string[]>([])
   const activeProgram = useMemo(() => data.program_schemes.find((item) => item.code === program), [data, program])
   const schemes = useMemo(() => semester <= 2 ? data.common_first_year_schemes : activeProgram?.schemes ?? [], [activeProgram, data, semester])
+  const selectedScope = `${program}|${scheme}|${semester}`
 
   /** Select the first manifest branch when a persisted/default code is unavailable. */
   useEffect(() => {
@@ -32,18 +34,26 @@ export function RvceCatalog() {
   useEffect(() => {
     if (!program || !scheme || !schemes.includes(scheme)) {
       setAvailableCourses([])
+      setLoadedScope('')
       return
     }
     let active = true
+    // Results belong only to their exact academic scope. Clearing the prior
+    // list prevents a failed replacement request from displaying stale rows.
+    setAvailableCourses([])
+    setLoadedScope('')
     setCoursesLoading(true)
     setSubmitError('')
     getRvceCourses(program, scheme, semester).then((items) => {
-      if (active) setAvailableCourses(items)
+      if (active) {
+        setAvailableCourses(items)
+        setLoadedScope(selectedScope)
+      }
     }).catch((cause) => {
       if (active) setSubmitError(cause instanceof Error ? cause.message : 'Could not load approved courses.')
     }).finally(() => { if (active) setCoursesLoading(false) })
     return () => { active = false }
-  }, [program, scheme, semester, schemes])
+  }, [program, scheme, semester, schemes, selectedScope])
 
   /** Enroll all approved rows in the chosen scope and expose their new workspaces. */
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -83,7 +93,7 @@ export function RvceCatalog() {
             <span>{course.credits} credits · source page {course.source_page ?? 'not recorded'} · {course.source_filename}</span>
           </article>)}</div> : <p className="empty-state">No academically verified course rows are available for this exact branch, scheme, and semester. You can still <Link to="/courses">create a personal subject and attach its syllabus</Link>; that does not mark it as catalog-verified.</p>}
         </div>
-        <button className="primary" type="submit" disabled={busy || coursesLoading || availableCourses.length === 0}>{busy ? 'Adding…' : `Add ${availableCourses.length} verified subject${availableCourses.length === 1 ? '' : 's'}`}</button>
+        <button className="primary" type="submit" disabled={busy || coursesLoading || loadedScope !== selectedScope || availableCourses.length === 0}>{busy ? 'Adding…' : `Add ${availableCourses.length} verified subject${availableCourses.length === 1 ? '' : 's'}`}</button>
         {message && <p aria-live="polite" className="mapping-status">{message} {enrolledCourseIds[0] && <Link to={`/syllabus?course_id=${encodeURIComponent(enrolledCourseIds[0])}`}>Add syllabus copies</Link>}</p>}
         {submitError && <p className="form-error" role="alert">{submitError}</p>}
         <p className="mapping-status">Pending PDF-derived entries stay hidden until an authorized academic reviewer confirms their branch mapping and provenance.</p>

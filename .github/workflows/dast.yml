@@ -26,7 +26,7 @@ jobs:
       - name: Run OWASP ZAP baseline
         run: |
           mkdir -p dast-report
-          docker run --network host --user 0 --volume "$PWD/dast-report:/zap/wrk:rw" ghcr.io/zaproxy/zaproxy:stable zap-baseline.py -t http://127.0.0.1:8000/openapi.json -r zap-report.html -J zap-report.json
+          docker run --network host --user 0 --volume "$PWD/dast-report:/zap/wrk:rw" ghcr.io/zaproxy/zaproxy:2.17.0@sha256:781a2bdaea47324e7bab583e2263f21d257b0aee61ed51521a5be45f5f5081ef zap-baseline.py -t http://127.0.0.1:8000/openapi.json -r zap-report.html -J zap-report.json
       - name: Upload DAST report
         if: always()
         uses: actions/upload-artifact@65462800fd760344b1a7b4382951275a0abb4808 # v4.6.2

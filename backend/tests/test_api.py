@@ -1,11 +1,12 @@
 from fastapi.testclient import TestClient
+import json
 from sqlalchemy import select
 
 from app.main import app
 from app.core.security import hash_password
 from app.db.session import SessionLocal
 from app.infrastructure.cache import redis_cache
-from app.models import Concept, ConceptPrerequisite, Course, Resource, SyllabusRecord, SyllabusVersion, User as UserModel
+from app.models import AuditEvent, Concept, ConceptPrerequisite, Course, HistoricalExamQuestion, Resource, SyllabusRecord, SyllabusVersion, User as UserModel
 
 client = TestClient(app)
 
@@ -119,7 +120,7 @@ def test_exam_import_persists_explainable_matcher_evidence() -> None:
     question = response.json()[0]
     assert question["concept_id"] == "functions"
     assert question["review_status"] == "pending_review"
-    assert question["mapping_metadata"]["model_version"] == "rvce-hybrid-lexical-v2"
+    assert question["mapping_metadata"]["model_version"] == "rvce-hybrid-lexical-v4"
     assert question["mapping_metadata"]["status"] == "matched"
     assert question["mapping_metadata"]["candidates"][0]["concept_id"] == "functions"
 
@@ -195,6 +196,19 @@ def test_roles_protect_admin_and_exam_import_is_rankable() -> None:
     assert verified_frequency["unmapped_main_question_count"] == 0
     assert verified_frequency["quiz_count"] == 1
     assert verified_frequency["topics"][0]["topic_name"] == "Control Flow"
+    short_frequency = client.get("/api/v1/exams/frequency", headers=student, params={"course_id": course_id, "question_format": "short"}).json()
+    assert short_frequency["question_count"] == 1
+    assert short_frequency["main_question_count"] == 0
+    assert short_frequency["quiz_count"] == 1
+    assert short_frequency["topics"] == []
+    filtered_frequency = client.get(
+        "/api/v1/exams/frequency",
+        headers=student,
+        params={"course_id": course_id, "search": "control", "topic": "control flow", "assessment_type": "test", "question_format": "long"},
+    ).json()
+    assert filtered_frequency["question_count"] == 1
+    assert filtered_frequency["mapped_main_question_count"] == 1
+    assert [item["topic_name"] for item in filtered_frequency["topics"]] == ["Control Flow"]
     main_question = imported.json()[1]
     cleared = client.post(f"/api/v1/exams/questions/{main_question['id']}/review", headers=student, params={"status": "verified", "clear_concept": True})
     assert cleared.status_code == 200
@@ -236,3 +250,63 @@ def test_admin_can_read_processing_queue_summary() -> None:
     summary = client.get("/api/v1/admin/processing", headers=headers)
     assert summary.status_code == 200
     assert "counts" in summary.json()
+
+
+def test_exam_review_corrections_update_frequency_without_reimporting_the_original() -> None:
+    """Retain legacy import identity, clear stale mapping, and apply reviewed marks and Part."""
+    student = auth_headers()
+    course_id = client.get("/api/v1/courses", headers=student).json()[0]["id"]
+    payload = {
+        "course_id": course_id, "source": "review-corrections fixture", "exam_year": 2099,
+        "part_a_is_quiz": True, "text": "PART B\n2. Explain control flow. (10 marks)",
+    }
+    response = client.post("/api/v1/exams/import", headers=student, json=payload)
+    assert response.status_code == 201, response.text
+    original = response.json()[0]
+    assert original["concept_id"] == "control-flow"
+    # Rows imported before migration 0015 have no fingerprint yet.
+    with SessionLocal() as db:
+        stored = db.get(HistoricalExamQuestion, original["id"])
+        assert stored is not None
+        stored.import_identity = None
+        db.commit()
+    review_url = f"/api/v1/exams/questions/{original['id']}/review"
+    corrected_prompt = "Explain functions in the corrected row."
+    corrected = client.post(review_url, headers=student, params={"status": "pending_review"}, json={
+        "prompt": corrected_prompt, "question_number": "3", "subpart": "a", "marks": 7.5,
+    })
+    assert corrected.status_code == 200, corrected.text
+    assert corrected.json()["concept_id"] is None
+    assert corrected.json()["question_number"] == "3"
+    assert corrected.json()["subpart"] == "a"
+    assert corrected.json()["marks"] == 7.5
+    assert client.post("/api/v1/exams/import", headers=student, json=payload).status_code == 409
+
+    params = {"course_id": course_id, "year_from": 2099, "year_to": 2099}
+    assert client.get("/api/v1/exams/frequency", headers=student, params=params).json()["question_count"] == 0
+    invalid = client.post(review_url, headers=student, params={"status": "verified", "concept_id": "functions"}, json={"prompt": " "})
+    assert invalid.status_code == 422
+    assert client.get("/api/v1/exams/frequency", headers=student, params=params).json()["question_count"] == 0
+    verified = client.post(review_url, headers=student, params={"status": "verified", "concept_id": "functions"})
+    assert verified.status_code == 200
+    frequency = client.get("/api/v1/exams/frequency", headers=student, params=params).json()
+    assert frequency["mapped_main_question_count"] == 1
+    assert [(topic["topic_name"], topic["total_marks"]) for topic in frequency["topics"]] == [("Functions", 7.5)]
+    quiz = client.post(review_url, headers=student, params={"status": "verified"}, json={
+        "paper_part": "A", "question_kind": "quiz", "marks": None, "subpart": None,
+    })
+    assert quiz.status_code == 200, quiz.text
+    assert quiz.json()["marks"] is None
+    assert quiz.json()["subpart"] is None
+    frequency = client.get("/api/v1/exams/frequency", headers=student, params=params).json()
+    assert frequency["quiz_count"] == 1
+    assert frequency["main_question_count"] == 0
+    assert frequency["topics"] == []
+    with SessionLocal() as db:
+        events = [
+            json.loads(event.metadata_json)
+            for event in db.scalars(select(AuditEvent).where(AuditEvent.event_type == "historical_exam_question_reviewed"))
+            if original["id"] in event.metadata_json
+        ]
+    assert any(event["corrected_fields"] == "marks,prompt,question_number,subpart" for event in events)
+    assert corrected_prompt not in json.dumps(events)

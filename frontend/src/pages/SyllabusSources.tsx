@@ -43,6 +43,7 @@ export function SyllabusSources() {
   const refreshSources = useCallback(async () => {
     if (!courseId) {
       setSources([])
+      setRecords([])
       setRoadmapProfile(null)
       return
     }

@@ -21,10 +21,15 @@ def extract_text(
     file_path = Path(path)
     if not file_path.is_file():
         raise ValueError(f"document does not exist: {file_path}")
+    if max_chars < 1:
+        raise ValueError("maximum extracted text length must be positive")
     if file_path.stat().st_size > max_bytes:
         raise ValueError("document exceeds the configured byte limit")
     if file_path.suffix.lower() in {".txt", ".md", ".csv"}:
-        return file_path.read_text(encoding="utf-8", errors="replace")[:max_chars]
+        text = file_path.read_text(encoding="utf-8", errors="replace")
+        if len(text) > max_chars:
+            raise ValueError("document text exceeds the configured character limit")
+        return text
     if file_path.suffix.lower() != ".pdf":
         raise ValueError("unsupported document type")
     try:
@@ -42,12 +47,12 @@ def extract_text(
         for page_number, page in enumerate(reader.pages, start=1):
             marker = f"[[PAGE {page_number}]]\n"
             separator_length = 1 if chunks else 0
-            remaining = max_chars - total - separator_length - len(marker)
-            if remaining <= 0:
-                break
-            page_text = (page.extract_text() or "")[:remaining]
+            page_text = page.extract_text() or ""
+            required = separator_length + len(marker) + len(page_text)
+            if total + required > max_chars:
+                raise ValueError("PDF text exceeds the configured character limit")
             chunks.append(f"{marker}{page_text}")
-            total += separator_length + len(marker) + len(page_text)
+            total += required
         return "\n".join(chunks)
     except ValueError:
         raise

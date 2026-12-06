@@ -5,7 +5,9 @@ def normalize_ocr_text(text: str) -> str:
 
 
 def run_pdf_ocr(path: str, max_chars: int) -> str:
-    """OCR pages from a PDF while enforcing a total extracted-character limit."""
+    """OCR pages from a PDF, rejecting rather than silently truncating oversized output."""
+    if max_chars < 1:
+        raise ValueError("maximum OCR text length must be positive")
     try:
         import fitz  # type: ignore[import-untyped]
         import pytesseract  # type: ignore[import-not-found,import-untyped]
@@ -21,12 +23,12 @@ def run_pdf_ocr(path: str, max_chars: int) -> str:
             image = Image.frombytes("RGB", (pixmap.width, pixmap.height), pixmap.samples)
             text = normalize_ocr_text(pytesseract.image_to_string(image))
             marker = f"[[PAGE {page_number}]]\n"
-            remaining = max_chars - total - len(marker)
-            if remaining <= 0:
-                break
-            page_text = text[:remaining]
-            chunks.append(f"{marker}{page_text}")
-            total += len(marker) + len(page_text)
+            separator_length = 1 if chunks else 0
+            required = separator_length + len(marker) + len(text)
+            if total + required > max_chars:
+                raise ValueError("OCR text exceeds the configured character limit")
+            chunks.append(f"{marker}{text}")
+            total += required
         return "\n".join(chunks)
     finally:
         document.close()
@@ -39,7 +41,9 @@ def run_pdf_ocr_pages(
 ) -> dict[int, str]:
     """OCR selected PDF pages using original 1-based page numbers."""
 
-    if max_chars <= 0 or not page_numbers:
+    if max_chars < 1:
+        raise ValueError("maximum OCR text length must be positive")
+    if not page_numbers:
         return {}
 
     try:
@@ -60,7 +64,7 @@ def run_pdf_ocr_pages(
                 raise ValueError("Invalid OCR page number")
 
             if remaining <= 0:
-                break
+                raise ValueError("OCR text exceeds the configured character limit")
 
             page = document[page_number - 1]
 
@@ -79,7 +83,8 @@ def run_pdf_ocr_pages(
                 pytesseract.image_to_string(image)
             )
 
-            text = text[:remaining]
+            if len(text) > remaining:
+                raise ValueError("OCR text exceeds the configured character limit")
             results[page_number] = text
             remaining -= len(text)
 

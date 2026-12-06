@@ -1,8 +1,17 @@
 
+from dataclasses import replace
+import os
 from types import SimpleNamespace
+from uuid import uuid4
 
 import pytest
+from fastapi.testclient import TestClient
 
+from app.api.v1 import exams
+from app.api.v1 import syllabus
+from app.db.session import SessionLocal
+from app.main import app
+from app.models import Resource, utc_now
 from app.services import document_processing as dp
 
 
@@ -71,3 +80,132 @@ def test_mixed_pdf_ocr_only_scanned_page(tmp_path, monkeypatch):
     # Verify both extraction methods contribute text.
     assert "Introduction to Artificial Intelligence" in text
     assert "Unit 2: Search Algorithms" in text
+
+
+@pytest.mark.skipif(os.getenv("OCR_RUNTIME_TESTS") != "1", reason="Requires the OCR runtime image")
+def test_real_ocr_mixed_exam_and_syllabus_worker(tmp_path, monkeypatch):
+    """Exercise the real Tesseract binary from both the exam API and worker extraction path."""
+    import fitz
+
+    source = tmp_path / "mixed-ocr.pdf"
+    with fitz.open() as packet, fitz.open() as raster_source:
+        digital = packet.new_page()
+        digital.insert_text(
+            (65, 80), "CIE 1 Question Paper\nCourse code: OCR101\nPART B\n1. Define a binary tree.",
+            fontsize=18,
+        )
+        for printed in (
+            "2. Explain binary search trees. (5 marks)",
+            "CIE 1 - Scheme and Solutions\n1. Marking guidance for the answer.",
+        ):
+            scan = raster_source.new_page()
+            scan.insert_text((65, 80), printed, fontsize=18)
+            raster = scan.get_pixmap(matrix=fitz.Matrix(2, 2), alpha=False)
+            page = packet.new_page()
+            page.insert_image(page.rect, pixmap=raster)
+            assert page.get_text().strip() == ""
+        packet.save(source, deflate=True)
+
+    monkeypatch.setattr(exams, "settings", replace(exams.settings, ocr_enabled=True))
+    monkeypatch.setattr(dp, "settings", replace(dp.settings, ocr_enabled=True))
+    with TestClient(app) as client, source.open("rb") as stream:
+        registration = client.post("/api/v1/auth/register", json={
+            "email": f"ocr-runtime-{uuid4().hex}@example.com", "name": "OCR Runtime", "password": "ocr-runtime-password",
+        })
+        assert registration.status_code == 201
+        headers = {"Authorization": f"Bearer {registration.json()['access_token']}"}
+        course = client.post("/api/v1/courses", headers=headers, json={
+            "code": "OCR101", "title": "OCR Runtime Check", "description": "",
+        })
+        assert course.status_code == 201
+        imported = client.post(
+            "/api/v1/exams/import-pdf", headers=headers, params={"course_id": course.json()["id"]},
+            data={"source": "Runtime fixture", "exam_year": "2026", "assessment_type": "unknown"},
+            files={"file": (source.name, stream, "application/pdf")},
+        )
+        assert imported.status_code == 201, imported.text
+        rows = imported.json()
+        assert [(row["source_page"], row["question_number"], row["assessment_type"]) for row in rows] == [
+            (1, "1", "test"), (2, "2", "test"),
+        ]
+        assert all(row["review_status"] == "pending_review" for row in rows)
+        assert "binary search trees" in rows[1]["prompt"].lower()
+
+    processed = tmp_path / "mixed-ocr.txt"
+    dp.process_pdf(source, processed)
+    text = processed.read_text(encoding="utf-8")
+    assert "Define a binary tree." in text
+    assert "binary search trees" in text.lower()
+    assert "[[PAGE 3]]" in text
+
+
+def test_processing_rejects_oversized_extracted_text_without_writing_a_partial_file(tmp_path, monkeypatch):
+    """Fail closed when the character cap would otherwise hide syllabus content."""
+    upload = tmp_path / "oversized.pdf"
+    output = tmp_path / "processed.txt"
+    upload.write_bytes(b"%PDF-1.7 synthetic")
+    monkeypatch.setattr(
+        dp,
+        "settings",
+        SimpleNamespace(
+            max_upload_bytes=25 * 1024 * 1024,
+            max_pdf_pages=200,
+            max_extracted_text_chars=20,
+            ocr_enabled=False,
+        ),
+    )
+    monkeypatch.setattr(
+        dp,
+        "PdfReader",
+        lambda *_args, **_kwargs: SimpleNamespace(
+            is_encrypted=False,
+            pages=[SimpleNamespace(extract_text=lambda: "Unit I: " + "a" * 40)],
+        ),
+    )
+    with pytest.raises(ValueError, match="character limit"):
+        dp.process_pdf(upload, output)
+    assert not output.exists()
+
+
+def test_worker_mode_does_not_restart_a_claimed_syllabus(monkeypatch):
+    """Leave worker-owned processing to the durable queue and preserve an existing lease."""
+    monkeypatch.setattr(syllabus, "settings", replace(syllabus.settings, document_processing_mode="worker"))
+    with TestClient(app) as client:
+        user = client.post("/api/v1/auth/register", json={
+            "email": f"worker-{uuid4().hex}@example.com", "name": "Worker Learner", "password": "worker-test-password",
+        })
+        assert user.status_code == 201
+        headers = {"Authorization": f"Bearer {user.json()['access_token']}"}
+        course = client.post("/api/v1/courses", headers=headers, json={
+            "code": "QUEUE101", "title": "Worker Queue", "description": "",
+        })
+        assert course.status_code == 201
+        course_id = course.json()["id"]
+        uploaded = client.post(
+            "/api/v1/syllabus/sources/upload", headers=headers, params={"course_id": course_id},
+            files={"file": ("queue.pdf", b"%PDF-1.7 test fixture", "application/pdf")},
+        )
+        assert uploaded.status_code == 201
+        resource_id = uploaded.json()["id"]
+        url = f"/api/v1/syllabus/sources/{resource_id}/process"
+        assert client.post(url, headers=headers).json()["processing_status"] == "queued"
+
+        claimed_at = utc_now()
+        with SessionLocal() as db:
+            row = db.get(Resource, resource_id)
+            assert row.processing_status == "queued"
+            row.processing_status = "processing"
+            row.processing_attempts = 2
+            row.processing_started_at = claimed_at
+            db.commit()
+
+        repeated = client.post(url, headers=headers)
+        assert repeated.status_code == 200
+        assert repeated.json()["processing_status"] == "processing"
+        assert repeated.json()["processing_attempts"] == 2
+        metrics = client.get("/metrics").text
+        assert 'roadmap_document_resources{state="processing"} 1' in metrics
+        assert f"roadmap_document_oldest_active_start_seconds {claimed_at.timestamp()}" in metrics
+        with SessionLocal() as db:
+            lease = db.get(Resource, resource_id).processing_started_at
+            assert lease.replace(tzinfo=claimed_at.tzinfo) == claimed_at

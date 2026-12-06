@@ -20,19 +20,19 @@ groups:
           description: More than five percent of API responses have been 5xx for ten minutes.
 
       - alert: LearningRoadmapDocumentFailures
-        expr: increase(roadmap_document_worker_total{outcome="failed"}[15m]) > 0
+        expr: roadmap_document_resources{state="failed"} > 0
         for: 5m
         labels:
           severity: warning
         annotations:
           summary: Document processing reached terminal failure
-          description: Review the admin processing summary and the resource processing error.
+          description: A document is still in terminal failure. Review the processing summary and the resource error.
 
       - alert: LearningRoadmapWorkerLeaseExpired
-        expr: increase(roadmap_document_worker_total{outcome="lease_expired"}[15m]) > 0
+        expr: (time() - roadmap_document_oldest_active_start_seconds > roadmap_document_worker_lease_seconds) and (roadmap_document_oldest_active_start_seconds > 0)
         for: 5m
         labels:
           severity: warning
         annotations:
           summary: Document worker lease expired
-          description: A document processing job exceeded its lease timeout and was recovered.
+          description: A claimed document remains active beyond its configured lease timeout.

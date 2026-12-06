@@ -1,10 +1,11 @@
 import hashlib
 import logging
-from datetime import timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
 
 from pypdf import PdfReader
-from sqlalchemy import or_, select, update
+from sqlalchemy import func, or_, select, update
+from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.db.session import SessionLocal
@@ -15,6 +16,39 @@ from app.core.metrics import metrics
 
 
 logger = logging.getLogger(__name__)
+
+
+def queue_document_processing(resource: Resource, db: Session) -> bool:
+    """Queue extraction without resetting an existing queue position or active worker lease."""
+    queued = db.execute(
+        update(Resource)
+        .where(Resource.id == resource.id, Resource.processing_status.not_in(("queued", "processing")))
+        .values(
+            processing_status="queued",
+            processing_attempts=0,
+            processing_error=None,
+            processing_started_at=None,
+            processing_next_attempt_at=None,
+            processed_at=None,
+        )
+    )
+    db.commit()
+    db.refresh(resource)
+    return queued.rowcount == 1
+
+
+def document_processing_snapshot(db: Session) -> tuple[dict[str, int], datetime | None]:
+    """Read persistent processing state shared by the API and all standalone workers."""
+    counts: dict[str, int] = {}
+    oldest = None
+    for status, count, started_at in db.execute(
+        select(Resource.processing_status, func.count(Resource.id), func.min(Resource.processing_started_at))
+        .group_by(Resource.processing_status)
+    ):
+        counts[status] = count
+        if status == "processing":
+            oldest = started_at
+    return counts, oldest
 
 
 def recover_stale_resources() -> int:
@@ -73,9 +107,7 @@ def process_pdf(upload_path: Path, processed_path: Path) -> int:
 
     for page_number, page in enumerate(reader.pages, start=1):
         text = page.extract_text() or ""
-        page_texts[page_number] = text[
-            :settings.max_extracted_text_chars
-        ]
+        page_texts[page_number] = text
 
         if settings.ocr_enabled and len(text.strip()) < 20:
             ocr_candidates.append(page_number)
@@ -101,25 +133,14 @@ def process_pdf(upload_path: Path, processed_path: Path) -> int:
 
         separator_length = 1 if chunks else 0
 
-        remaining = (
-            max_chars
-            - total
-            - len(marker)
-            - separator_length
-        )
-
-        if remaining <= 0:
-            break
-
-        text = page_texts[page_number][:remaining]
+        text = page_texts[page_number]
+        required = len(marker) + len(text) + separator_length
+        if total + required > max_chars:
+            raise ValueError("Extracted PDF text exceeds the configured character limit")
 
         chunks.append(f"{marker}{text}")
 
-        total += (
-            len(marker)
-            + len(text)
-            + separator_length
-        )
+        total += required
 
     extracted = "\n".join(chunks)
 

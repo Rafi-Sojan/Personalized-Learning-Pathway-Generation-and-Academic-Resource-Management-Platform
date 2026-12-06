@@ -1,10 +1,10 @@
 # RVCE Syllabus Integration Implementation Record
 
 **Document ID:** ILR-IMP-001  
-**Version:** 1.8
+**Version:** 2.1
 **Status:** Implemented development workflow; academic acceptance pending  
 **Owner:** Project maintainer  
-**Last reviewed:** 2026-11-10
+**Last reviewed:** 2026-11-25
 **Related records:** ILR-REQ-001, ILR-API-001, ILR-DB-001, ILR-FE-001, ILR-RVCE-001
 
 ## 1. Purpose and scope
@@ -111,6 +111,10 @@ Open **Administration → RVCE syllabus review queue**. Inspect course identity 
 
 Open **My subjects**, select the RVCE branch, semester, and available scheme, and enter the subject code/title. A syllabus PDF may be attached in the same form; if the upload fails after subject creation, the UI retains and links to the created workspace so the learner can retry. The resulting personal label is intentional and must not be changed to verified unless the subject is materialized from an academically approved catalog row.
 
+### 7.5 Create and retain academic review packets
+
+Use the catalog or authenticated course-evidence exporter in a new, empty private directory under ignored `review-packets/`. The exporters write only blank-decision evidence sheets and never establish academic approval. They exclusively create every exporter-owned worksheet and manifest, reject an existing target or any unrelated entry in the target directory before writing, and remove only a partial output created by their own failed write. Retain or archive a completed packet through the approved evidence process; never reuse its output directory for a fresh export. The complete reviewer protocol is controlled by `docs/academic-review-protocol.md`.
+
 ## 8. Verification record
 
 The repository checks recorded for this implementation report are listed below. Rows dated 2026-11-07 were rerun against the current working tree; earlier point-in-time audit evidence must still be repeated by the Release gates workflow for a named candidate.
@@ -128,6 +132,7 @@ The repository checks recorded for this implementation report are listed below. 
 | Expanded Python/API roadmap regressions | Added for profile review gating, workload anomalies, hard unit order, CIE/SEE exclusion, Part A/B evidence, typed activities, mastery/reopen behavior, semester balancing, and infeasibility; not executed locally because the available MSYS Python cannot install the pinned binary dependencies, so CI remains the authority |
 | Migration `0014` lifecycle | Upgrade/downgrade/re-upgrade steps added to backend and release workflows; local execution pending a compatible SQLAlchemy/Alembic runtime and PostgreSQL candidate gate |
 | Learning-quality regression benchmark | Passed; the computed eight-case matcher fixture scored 1.0 for precision, recall/F1, accuracy, abstention/status accuracy, and MRR with 0.625 coverage; mapping F1 and ranking NDCG metrics also passed. This is synthetic regression evidence only. |
+| Distinct-exact multi-topic mapping regression | Passed 2026-11-25; matcher `rvce-hybrid-lexical-v3` retains a specific-over-generic match but returns `ambiguous` when two non-nested exact syllabus concepts occur in one comparison. The current nine-case fixture retains 1.0 precision/F1/status metrics at 0.556 accepted-match coverage. This is synthetic regression evidence only. |
 | Python dependency audit | Previously passed after remediation; not rerun in the 2026-11-06 local pass |
 | npm dependency audit | Previously passed after the Playwright update; not rerun in the 2026-11-06 local pass |
 | Frontend production build and bundle check | Passed 2026-11-07; 20 JavaScript assets within the configured bundle budget |
@@ -141,6 +146,7 @@ The repository checks recorded for this implementation report are listed below. 
 | Supplied question-paper parser check | Passed 2026-11-07 for declared course `21CS45`; 64 rows: 19 quiz, 45 main, 32 CIE/test, 32 SEE, zero scheme/solution contamination |
 | Supplied AI syllabus parser check | Passed 2026-11-07 for `AI253IA`; 106 concepts: 19 roots and 87 children, zero outcome/lab/rubric/marks contamination |
 | Function-comment coverage | Passed 2026-11-07; enforced by `scripts/verify_release.py` |
+| Review-packet preservation smoke | Passed 2026-11-25; a fresh catalog packet wrote 207 candidates and two conflicts, a repeated export was rejected, and the original candidate CSV retained SHA-256 `DBB921B4A6E31470577237331D2D4DA3134143E54D0B5A2689E09D6B4333A97A` |
 | Independent dependency/image audit and Compose staging checks | Defined in release workflow; not run locally in this environment |
 | External RVCE academic, legal/privacy, security, accessibility, and production release approval | Pending; tracked in `remaining-targets.md` |
 

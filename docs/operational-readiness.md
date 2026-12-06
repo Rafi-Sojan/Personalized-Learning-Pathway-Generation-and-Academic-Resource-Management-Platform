@@ -1,9 +1,9 @@
 # Operational Readiness Record
 
 **Document ID:** ILR-OPS-002  
-**Version:** 1.0  
+**Version:** 1.1
 **Status:** Development readiness baseline  
-**Last reviewed:** 2026-10-28
+**Last reviewed:** 2026-11-25
 
 ## 1. Purpose
 
@@ -19,7 +19,7 @@ This record defines the repository-owned controls required before a release is h
 | Worker visibility | Admin-only `/api/v1/admin/processing` and process-local worker metrics | Implemented |
 | Metrics protection | Optional bearer token for `/metrics`; path normalization limits label cardinality | Implemented |
 | Release invariant check | `scripts/verify_release.py` and `release-gates.yml` | Implemented |
-| Dependency and image checks | Python/npm audits, Trivy scans, and SPDX SBOM workflow | Implemented |
+| Dependency and image checks | Python/npm audits, Trivy scans, SPDX SBOM workflow, and release-verifier enforcement of versioned digest pins for base/service/DAST images | Implemented |
 | Recovery verification | Scheduled PostgreSQL backup/restore workflow | Implemented |
 
 ## 3. Operator acceptance activities

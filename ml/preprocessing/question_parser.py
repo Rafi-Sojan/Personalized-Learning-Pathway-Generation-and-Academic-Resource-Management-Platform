@@ -3,19 +3,38 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Collection
 from dataclasses import dataclass
+from statistics import median
 
 
 _PAGE_MARKER = re.compile(r"^\s*\[\[PAGE\s+(\d+)\]\]\s*$", re.IGNORECASE)
 _PART_HEADER = re.compile(r"\bPART\s*[-:–—]?\s*([A-D])\b", re.IGNORECASE)
-_SOLUTION_HEADER = re.compile(
-    r"\b(?:scheme\s*(?:and|&)\s*solutions?|scheme\s+of\s+evaluation|"
+_SOLUTION_PAGE_HEADING = re.compile(
+    r"^\s*(?:CIE\s*[-:–—]?\s*(?:I{1,3}|\d+)\s*[-:–—]?\s+)?"
+    r"(?:scheme\s*(?:and|&)\s*solutions?|scheme\s+of\s+evaluation|"
     r"model\s+answers?|answer\s+keys?|solutions?\s+and\s+scheme)\b",
-    re.IGNORECASE,
+    re.IGNORECASE | re.MULTILINE,
 )
 _QUESTION_PAPER_HEADER = re.compile(r"\b(?:CIE\s*[-:–—]?\s*(?:I{1,3}|\d+)\s*:\s*)?QUESTION\s+PAPER\b", re.IGNORECASE)
-_SEE_HEADER = re.compile(r"\b(?:semester\s+end\s+examination|B\.?\s*E\.?\s+Examinations?)\b", re.IGNORECASE)
-_CIE_HEADER = re.compile(r"\bCIE\s*[-:–—]?\s*(?:I{1,3}|\d+)\b", re.IGNORECASE)
+_SEE_TITLE = (
+    r"(?:semester\s+end\s+examinations?|B\.?\s*E\.?\s+"
+    r"(?:(?:regular\s*/\s*supplementary|regular|supplementary)\s+)?examinations?)"
+)
+_SEE_HEADER = re.compile(rf"\b{_SEE_TITLE}\b", re.IGNORECASE)
+_CIE_HEADER = re.compile(r"\bCIE\s*[-:–—]?\s*(?P<number>I{1,3}|\d+)\b", re.IGNORECASE)
+_CIE_TABLE_HEADER = re.compile(
+    r"(?:^[ \t]*| {3,})CIE[ \t]*[-:–—]?[ \t]*(?P<number>I{1,3}|\d+)"
+    r"(?:[ \t]+Maximum[ \t]+marks\b.*|[ \t]*)$",
+    re.IGNORECASE | re.MULTILINE,
+)
+_CIE_IMPROVEMENT_HEADER = re.compile(r"\bImprovement\s+CIE\s*\(Quiz\s*&\s*Test\)", re.IGNORECASE)
+_COURSE_CODE_HEADER = re.compile(r"\bCourse\s+code\b", re.IGNORECASE)
+_ASSESSMENT_PAGE_DECORATION = re.compile(
+    rf"^\s*(?:(?:[IVX]+|\d+)\s+SEMESTER\s+)?(?:{_SEE_TITLE}|"
+    r"CIE\s*[-:–—]?\s*(?:I{1,3}|\d+))\b.*$",
+    re.IGNORECASE,
+)
 _INSTRUCTIONS_HEADER = re.compile(r"^\s*Instructions?\s+to\s+(?:the\s+)?candidates?\s*:?\s*$", re.IGNORECASE)
 _QUESTION_AREA_STOP = re.compile(
     r"^\s*(?:COURSE\s+OUTCOMES?|CO\s*-?\s*PO\s+MAPPING|BLOOM'?S?\s+TAXONOMY|"
@@ -48,6 +67,20 @@ _FIGURE_CAPTION = re.compile(
     re.IGNORECASE,
 )
 _IGNORED_SEPARATOR = re.compile(r"^\s*(?:OR|AND|TURN\s+OVER|P\.?T\.?O\.?)\s*$", re.IGNORECASE)
+_TABLE_INLINE_PART = re.compile(r"^(\d{1,3}\.\d{1,3}) {3,}(PART\s*[-–:]?\s*A)\s*$", re.IGNORECASE)
+_TABLE_MARKS = re.compile(
+    r" {2,}(\d{1,2}(?:\.\d+)?) +(?:L?[1-6]|[Il]) +(?:CO)?(?:[1-6](?:,[1-6])*|[Il])\s*$",
+)
+_TABLE_FOOTER = re.compile(
+    r"^\s*(?:B\s*T\s*[-–]\s*Blooms\b|Marks\s+Distribution\b|"
+    r"""[*"'“”\s]*ALL\s+THE\s+BEST[!*"'“”\s]*$)""",
+    re.IGNORECASE,
+)
+_TABLE_DECIMAL_ROW = re.compile(r"^(?:\d{1,3} {2,})?\d{1,3}\.\d{1,3}(?: {2,}|\s*$)")
+_TABLE_OCR_FIRST_LABEL = re.compile(r"^[Il]([a-h](?:[.)])?)?(?= {2,}\S)")
+_TABLE_SUBPART_ROW = re.compile(r"^([a-hA-H]) {3,}(\S.*)$")
+_TABLE_DETACHED_SUBPART = re.compile(r"^( {0,8})(\d{1,3})([a-g])$", re.IGNORECASE)
+_TABLE_RIGHT_FRAGMENT = re.compile(r"(?:L?[0-9Il]{1,2})(?: +(?:L?[0-9Il]{1,2})){0,2}$")
 
 
 @dataclass(frozen=True)
@@ -93,13 +126,58 @@ def _split_pages(text: str) -> list[tuple[int | None, str]]:
     return [(page, "\n".join(lines)) for page, lines in pages] or [(None, text)]
 
 
-def _assessment_from_page(page_text: str, previous: str | None) -> str | None:
-    """Use strong printed headers to distinguish CIE/test pages from SEE pages."""
-    if _CIE_HEADER.search(page_text) and _QUESTION_PAPER_HEADER.search(page_text):
+def _assessment_from_page(paper_identity: str | None, previous: str | None) -> str | None:
+    """Carry an assessment across continuation pages and reset it at a new paper boundary."""
+    if paper_identity is None:
+        return previous
+    if paper_identity.startswith("cie:"):
         return "test"
-    if _SEE_HEADER.search(page_text) and re.search(r"\bPART\s*[-:–—]?\s*A\b", page_text, re.IGNORECASE):
+    if paper_identity == "see":
         return "see"
-    return previous
+    return None
+
+
+def _question_paper_identity(page_text: str) -> str | None:
+    """Return a stable structural paper key so repeated page headers do not split open questions."""
+    question_header = _QUESTION_PAPER_HEADER.search(page_text)
+    has_parts = _PART_HEADER.search(page_text)
+    # Standalone CIE titles are common in RVCE marks tables. Require both course
+    # metadata and a printed section before using these shorter mastheads.
+    has_course_table = has_parts and _COURSE_CODE_HEADER.search(page_text)
+    cie_match = _CIE_HEADER.search(page_text) if question_header else None
+    if cie_match is None and has_course_table:
+        cie_match = _CIE_TABLE_HEADER.search(page_text)
+    if cie_match:
+        printed_number = cie_match.group("number").upper()
+        normalized_number = {"I": "1", "II": "2", "III": "3"}.get(printed_number, printed_number)
+        return f"cie:{normalized_number}"
+    if _SEE_HEADER.search(page_text) and has_parts:
+        return "see"
+    if has_course_table and _CIE_IMPROVEMENT_HEADER.search(page_text):
+        return "cie:improvement"
+    if question_header:
+        return "question-paper"
+    return None
+
+
+def _has_solution_page_heading(page_text: str) -> bool:
+    """Identify only an early structural solution heading without treating later question prose as page metadata."""
+    inspected_lines = 0
+    for raw_line in page_text.splitlines():
+        line = re.sub(r"\s+", " ", raw_line).strip()
+        if not line:
+            continue
+        # A structural Part or numbered question begins the question area. A
+        # later phrase such as "Model answers should..." belongs to prompt
+        # text and must never discard the complete page.
+        if _PART_HEADER.match(line) or re.match(r"^(?:Q(?:UESTION)?\s*)?\d{1,3}(?:\s*[.):]|\s+[A-Za-z])", line, re.IGNORECASE):
+            return False
+        if _SOLUTION_PAGE_HEADING.match(line):
+            return True
+        inspected_lines += 1
+        if inspected_lines >= 12:
+            return False
+    return False
 
 
 def _part_from_line(line: str) -> str | None:
@@ -110,16 +188,22 @@ def _part_from_line(line: str) -> str | None:
     return None
 
 
-def _question_start(line: str, last_number: str | None, current_part: str | None) -> _QuestionStart | None:
+def _question_start(
+    line: str, last_number: str | None, current_part: str | None, *, table_label: bool = False,
+) -> _QuestionStart | None:
     """Recognize RVCE table numbering, decimal quiz items, and continued subparts."""
+    if table_label and current_part == "A" and re.fullmatch(r"\d{1,3}\.\d{1,3}", line):
+        return _QuestionStart(line, None, "")
+    if table_label and last_number and current_part == "B" and re.fullmatch(r"[a-hA-H]", line):
+        return _QuestionStart(last_number, line.lower(), "")
     patterns: tuple[tuple[re.Pattern[str], str], ...] = (
-        (re.compile(r"^\s*(?:\d{1,2}\s+)?(\d{1,2}\.\d{1,2})\s+(.+)$"), "decimal"),
-        (re.compile(r"^\s*(\d{1,2})\s*\.\s*([a-h])(?:\s+|[.)]\s*|$)(.*)$", re.IGNORECASE), "subpart"),
-        (re.compile(r"^\s*(\d{1,2})\s*\(([a-h])\)\s*(.*)$", re.IGNORECASE), "subpart"),
-        (re.compile(r"^\s*(\d{1,2})([a-h])(?:\s+|[.)]\s*|$)(.*)$", re.IGNORECASE), "subpart"),
-        (re.compile(r"^\s*(\d{1,2})\s+([a-h])\s+(.+)$", re.IGNORECASE), "subpart"),
-        (re.compile(r"^\s*(?:Q(?:UESTION)?\s*)?(\d{1,2})\s*[.):]\s*(.*)$", re.IGNORECASE), "number"),
-        (re.compile(r"^\s*(?:Q(?:UESTION)?\s*)?(\d{1,2})\s+([A-Z_].*)$"), "number"),
+        (re.compile(r"^\s*(?:\d{1,3}\s+)?(\d{1,3}\.\d{1,3})\s+(.+)$"), "decimal"),
+        (re.compile(r"^\s*(\d{1,3})\s*\.\s*([a-h])(?:\s+|[.)]\s*|$)(.*)$", re.IGNORECASE), "subpart"),
+        (re.compile(r"^\s*(\d{1,3})\s*\(([a-h])\)\s*(.*)$", re.IGNORECASE), "subpart"),
+        (re.compile(r"^\s*(\d{1,3})([a-h])(?:\s+|[.)]\s*|$)(.*)$", re.IGNORECASE), "subpart"),
+        (re.compile(r"^\s*(\d{1,3})\s+([a-h])\s+(.+)$", re.IGNORECASE), "subpart"),
+        (re.compile(r"^\s*(?:Q(?:UESTION)?\s*)?(\d{1,3})\s*[.):]\s*(.*)$", re.IGNORECASE), "number"),
+        (re.compile(r"^\s*(?:Q(?:UESTION)?\s*)?(\d{1,3})\s+([A-Z_].*)$"), "number"),
     )
     for pattern, kind in patterns:
         match = pattern.match(line)
@@ -136,14 +220,16 @@ def _question_start(line: str, last_number: str | None, current_part: str | None
     return None
 
 
-def _clean_prompt_line(line: str) -> tuple[str, float | None]:
+def _clean_prompt_line(line: str, *, table_layout: bool = False) -> tuple[str, float | None]:
     """Remove mark/BT/CO columns and return any mark value printed on the line."""
     compact = re.sub(r"\s+", " ", line).strip()
     if not compact or _IGNORED_SEPARATOR.match(compact):
         return "", None
     figure = _FIGURE_CAPTION.match(compact)
     if figure:
-        return "", float(figure.group(1)) if figure.group(1) else None
+        return "", float(figure.group(1)) if figure.group(1) and not table_layout else None
+    if table_layout:
+        return compact, None
     column_only = _COLUMN_ONLY_MARKS.match(compact)
     if column_only:
         return "", float(column_only.group(1))
@@ -155,24 +241,90 @@ def _clean_prompt_line(line: str) -> tuple[str, float | None]:
     return compact, None
 
 
-def parse_question_records(text: str, *, part_a_is_quiz: bool = False) -> list[ParsedQuestion]:
+def _table_marks_column(page_lines: list[str], page_width: int) -> float | None:
+    """Locate a repeated marks column before treating numeric text as marks."""
+    positions = [
+        match.start(1)
+        for line in page_lines
+        if (match := _TABLE_MARKS.search(line)) and match.start(1) >= page_width * 0.35
+    ]
+    if len(positions) < 3:
+        return None
+    center = median(positions)
+    return center if sum(abs(position - center) <= page_width * 0.08 for position in positions) >= 3 else None
+
+
+def _rejoin_detached_table_subparts(
+    lines: list[str], page_width: int, marks_column: float, start_index: int,
+) -> None:
+    """Restore an explicit left-column label when its scored prompt precedes it in the text layer."""
+    margin = page_width * 0.08
+    for index in range(start_index + 2, len(lines) - 1):
+        label = _TABLE_DETACHED_SUBPART.fullmatch(lines[index].rstrip())
+        if _part_from_line(lines[index].strip()) or _TABLE_FOOTER.match(lines[index]):
+            break
+        if label is None:
+            continue
+        indent, number, subpart = label.groups()
+        previous = lines[index - 1]
+        marks = _TABLE_MARKS.search(previous)
+        if marks is None or abs(marks.start(1) - marks_column) > margin:
+            continue
+        body = previous[:marks.start()]
+        prompt_indent = len(body) - len(body.lstrip())
+        if prompt_indent < len(label.group()) + 2 or not re.match(r"^\s*[A-Za-z]{2}", body):
+            continue
+        # Require the immediately following sibling to corroborate the
+        # displaced label. Skip only a single detached right-column fragment.
+        next_index = index + 1
+        fragment = lines[next_index]
+        if (
+            len(fragment) - len(fragment.lstrip()) >= marks_column - margin
+            and _TABLE_RIGHT_FRAGMENT.fullmatch(fragment.strip())
+        ):
+            next_index += 1
+        if next_index >= len(lines):
+            break
+        sibling = chr(ord(subpart.lower()) + 1)
+        if not re.match(rf"^ {{0,8}}{number}{sibling} {{2,}}\S", lines[next_index], re.IGNORECASE):
+            continue
+        lines[index - 1] = f"{indent}{number}{subpart.lower()}".ljust(prompt_indent) + previous.lstrip()
+        for detached_index in range(index, next_index):
+            lines[detached_index] = ""
+
+
+def parse_question_records(
+    text: str, *, part_a_is_quiz: bool = False, table_layout: bool = False,
+    plain_pages: Collection[int] = (),
+) -> list[ParsedQuestion]:
     """Parse printed questions, excluding answer schemes and preserving source coordinates."""
     records: list[ParsedQuestion] = []
+    question_pages: list[tuple[int | None, str, str | None]] = []
     current_part: str | None = None
     current_assessment: str | None = None
     current_lines: list[str] = []
     current_number: str | None = None
     current_subpart: str | None = None
     current_marks: float | None = None
+    see_table_marks: list[float] = []
     current_page: int | None = None
+    question_page: int | None = None
+    question_assessment: str | None = None
+    question_in_table = False
     last_major_number: str | None = None
+    current_paper_identity: str | None = None
     in_solution_pages = False
     awaiting_part_after_instructions = False
+    decimal_quiz_labels = False
 
     def flush_question() -> None:
         """Append one normalized question when the active buffer contains a real prompt."""
-        nonlocal current_lines, current_marks, current_number, current_subpart
+        nonlocal current_lines, current_marks, current_number, current_subpart, question_page, question_assessment
         prompt = re.sub(r"\s+", " ", " ".join(current_lines)).strip(" \t-:")
+        if question_in_table and question_assessment == "see":
+            # A printed SEE row has one M/BT/CO triplet. Extra triplets can
+            # belong to a neighboring row displaced by the text layer.
+            current_marks = see_table_marks[0] if len(see_table_marks) == 1 else None
         if len(prompt) >= 4 and re.search(r"[A-Za-z]", prompt):
             kind = "quiz" if current_part == "A" and part_a_is_quiz else "main"
             records.append(
@@ -183,37 +335,72 @@ def parse_question_records(text: str, *, part_a_is_quiz: bool = False) -> list[P
                     question_number=current_number,
                     subpart=current_subpart,
                     marks=current_marks,
-                    source_page=current_page,
-                    assessment_type=current_assessment,
+                    source_page=question_page,
+                    # Preserve the identity printed when the question began.
+                    # A continuation page can contain a different header or a
+                    # PDF-extraction artefact and must not relabel this row.
+                    assessment_type=question_assessment,
                 )
             )
         current_lines = []
         current_marks = None
+        see_table_marks.clear()
         current_number = None
         current_subpart = None
+        question_page = None
+        question_assessment = None
 
     for page_number, page_text in _split_pages(text.strip()):
-        has_solution_header = bool(_SOLUTION_HEADER.search(page_text))
-        has_question_header = bool(_QUESTION_PAPER_HEADER.search(page_text)) or bool(
-            _SEE_HEADER.search(page_text) and _PART_HEADER.search(page_text)
-        )
+        has_solution_header = _has_solution_page_heading(page_text)
+        paper_identity = _question_paper_identity(page_text)
+        has_question_header = paper_identity is not None
         if has_solution_header:
             flush_question()
             in_solution_pages = True
             continue
         if has_question_header:
-            flush_question()
+            # A CIE/SEE masthead frequently repeats on a continuation page.
+            # Preserve the open question only when the page identifies the
+            # same paper; an identifier such as CIE 2 must remain a boundary.
+            repeated_paper_header = (
+                current_number is not None
+                and current_paper_identity == paper_identity
+            )
+            if not repeated_paper_header:
+                flush_question()
+                current_part = None
+                last_major_number = None
+                awaiting_part_after_instructions = False
+                decimal_quiz_labels = False
             in_solution_pages = False
-            current_part = None
-            last_major_number = None
-            awaiting_part_after_instructions = False
+            current_paper_identity = paper_identity
         if in_solution_pages:
             continue
-        current_assessment = _assessment_from_page(page_text, current_assessment)
+        current_assessment = _assessment_from_page(paper_identity, current_assessment)
+        if not table_layout:
+            question_pages.append((page_number, page_text, current_assessment))
         current_page = page_number
-        for raw_line in page_text.splitlines():
+        page_in_table = table_layout and page_number not in plain_pages
+        page_lines = page_text.splitlines()
+        page_width = max((len(line.rstrip()) for line in page_lines), default=0)
+        marks_column = _table_marks_column(page_lines, page_width) if page_in_table else None
+        for line_index, raw_line in enumerate(page_lines):
+            table_marks = None
+            if page_in_table:
+                if _TABLE_FOOTER.match(raw_line):
+                    flush_question()
+                    break
+                marks_match = _TABLE_MARKS.search(raw_line)
+                if marks_match and marks_column is not None and abs(marks_match.start(1) - marks_column) <= page_width * 0.08:
+                    table_marks = float(marks_match.group(1))
+                    raw_line = raw_line[:marks_match.start()]
+            part_label = _TABLE_INLINE_PART.fullmatch(raw_line.strip()) if page_in_table else None
+            if part_label:
+                raw_line = part_label.group(2)
             line = re.sub(r"\s+", " ", raw_line).strip()
             if not line:
+                if table_marks is not None and question_assessment == "see" and question_page == current_page:
+                    see_table_marks.append(table_marks)
                 continue
             if _QUESTION_AREA_STOP.match(line):
                 flush_question()
@@ -224,65 +411,133 @@ def parse_question_records(text: str, *, part_a_is_quiz: bool = False) -> list[P
                 continue
             part = _part_from_line(line)
             if part:
+                # RVCE papers sometimes repeat the same Part heading at the
+                # top of a continuation page. It is page decoration, not a
+                # new question boundary, when a question is already open.
+                if part == current_part and current_number is not None and part_label is None:
+                    continue
                 flush_question()
                 current_part = part
+                # A standalone `a` through `h` is only meaningful after a
+                # major number in this same printed section. Do not carry a
+                # Part A number into a fresh Part B section.
+                last_major_number = None
                 awaiting_part_after_instructions = False
+                if page_in_table and part == "A":
+                    label_count = 0
+                    for following in page_lines[line_index + 1:]:
+                        if _part_from_line(following.strip()) or _TABLE_FOOTER.match(following):
+                            break
+                        if _TABLE_DECIMAL_ROW.match(following.lstrip()):
+                            label_count += 1
+                        if label_count >= 2:
+                            break
+                    decimal_quiz_labels = part_label is not None or label_count >= 2
+                if marks_column is not None and part == "B":
+                    _rejoin_detached_table_subparts(page_lines, page_width, marks_column, line_index)
+                if part_label:
+                    current_number = part_label.group(1)
+                    question_page = current_page
+                    question_assessment = current_assessment
+                    question_in_table = page_in_table
                 continue
             if awaiting_part_after_instructions:
                 continue
+            if _ASSESSMENT_PAGE_DECORATION.match(line):
+                continue
             if _PAPER_METADATA.match(line) or re.search(r"\bSemester\s*:\s*", line, re.IGNORECASE):
                 continue
-            column_marks = _COLUMN_ONLY_MARKS.match(line)
+            column_marks = _COLUMN_ONLY_MARKS.match(line) if not page_in_table else None
             if column_marks and current_number is not None:
                 current_marks = float(column_marks.group(1))
                 continue
-            start = _question_start(line, last_major_number, current_part)
+            # Short labels are ambiguous away from the left question-number columns.
+            table_label = page_in_table and len(raw_line) - len(raw_line.lstrip()) <= page_width * 0.1
+            if table_label and last_major_number in (None, "1"):
+                stripped = raw_line.lstrip()
+                ocr_label = _TABLE_OCR_FIRST_LABEL.match(stripped)
+                if ocr_label and (
+                    (current_part == "A" and not decimal_quiz_labels and ocr_label.group(1) is None)
+                    or (current_part == "B" and ocr_label.group(1) is not None)
+                ):
+                    line = "1" + line[1:]
+                    if re.match(r"^1[a-h]\)\s", line):
+                        line = line[:2] + line[3:]
+            start = _question_start(line, last_major_number, current_part, table_label=table_label)
+            if start is None and table_label:
+                subpart_row = _TABLE_SUBPART_ROW.match(raw_line.lstrip())
+                if current_part == "B" and last_major_number and subpart_row:
+                    start = _QuestionStart(last_major_number, subpart_row.group(1).lower(), subpart_row.group(2))
+                elif table_marks is not None and current_part == "B" and re.fullmatch(r"\d{1,3}", line):
+                    start = _QuestionStart(line, None, "")
+            if start and page_in_table and (
+                int(start.number.split(".", 1)[0]) == 0
+                or (current_part == "A" and decimal_quiz_labels and "." not in start.number)
+            ):
+                start = None
             if start:
                 flush_question()
                 current_number = start.number
                 current_subpart = start.subpart
+                question_page = current_page
+                question_assessment = current_assessment
+                question_in_table = page_in_table
                 last_major_number = start.number.split(".", 1)[0]
-                cleaned, marks = _clean_prompt_line(start.remainder)
+                cleaned, marks = _clean_prompt_line(start.remainder, table_layout=page_in_table)
                 if cleaned:
                     current_lines.append(cleaned)
-                if marks is not None:
-                    current_marks = marks
+                current_marks = table_marks if page_in_table else marks
+                if table_marks is not None and question_assessment == "see":
+                    see_table_marks.append(table_marks)
                 continue
             if current_number is None:
                 continue
-            cleaned, marks = _clean_prompt_line(line)
+            cleaned, marks = _clean_prompt_line(line, table_layout=page_in_table)
             if cleaned:
                 current_lines.append(cleaned)
             if marks is not None:
                 current_marks = marks
-        flush_question()
+            if table_marks is not None and question_assessment == "see" and question_page == current_page:
+                see_table_marks.append(table_marks)
+    flush_question()
 
     if records:
         return records[:1000]
-    return _parse_paragraph_fallback(text, part_a_is_quiz=part_a_is_quiz)
+    return _parse_paragraph_fallback(question_pages, part_a_is_quiz=part_a_is_quiz)
 
 
-def _parse_paragraph_fallback(text: str, *, part_a_is_quiz: bool = False) -> list[ParsedQuestion]:
-    """Split genuinely unnumbered text without treating answer-scheme paragraphs as questions."""
-    if _SOLUTION_HEADER.search(text):
-        return []
+def _parse_paragraph_fallback(
+    pages: list[tuple[int | None, str, str | None]], *, part_a_is_quiz: bool = False,
+) -> list[ParsedQuestion]:
+    """Recover unnumbered prompts only from pages accepted by the paper state machine."""
     records: list[ParsedQuestion] = []
     current_part: str | None = None
-    for paragraph in re.split(r"\n\s*\n", text):
-        lines = [re.sub(r"\s+", " ", line).strip() for line in paragraph.splitlines() if line.strip()]
+    paragraphs = (
+        (page, assessment, paragraph)
+        for page, text, assessment in pages
+        for paragraph in re.split(r"\n\s*\n", text)
+    )
+    for page, assessment, paragraph in paragraphs:
+        lines = [
+            re.sub(r"\s+", " ", line).strip()
+            for line in paragraph.splitlines()
+            if line.strip() and not _PAPER_METADATA.match(line) and not _ASSESSMENT_PAGE_DECORATION.match(line)
+        ]
         if not lines:
             continue
-        part = _PART_HEADER.search(lines[0])
+        part = _part_from_line(lines[0])
         if part:
-            current_part = part.group(1).upper()
+            current_part = part
             lines = lines[1:]
-        prompt = " ".join(line for line in lines if not _PAPER_METADATA.match(line)).strip()
+        prompt = " ".join(lines)
         if len(prompt) >= 5 and re.search(r"[A-Za-z]", prompt):
             records.append(
                 ParsedQuestion(
                     prompt[:20_000],
                     current_part,
                     "quiz" if current_part == "A" and part_a_is_quiz else "main",
+                    source_page=page,
+                    assessment_type=assessment,
                 )
             )
     return records[:1000]

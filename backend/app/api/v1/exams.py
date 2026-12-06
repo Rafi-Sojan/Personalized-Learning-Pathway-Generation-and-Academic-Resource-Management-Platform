@@ -1,5 +1,6 @@
 from collections import Counter, defaultdict
 import hashlib
+import json
 import logging
 import uuid
 from urllib.parse import quote
@@ -9,20 +10,30 @@ import tempfile
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Response, UploadFile
 from pypdf import PdfReader
-from sqlalchemy import select
+from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy.orm import Session
+from starlette.concurrency import run_in_threadpool
 
 from app.core.config import settings
 from app.core.security import get_current_user, require_roles
 from app.db.session import get_db
 from app.models import Concept, Course, HistoricalExamQuestion, Resource, SyllabusRecord, User
-from app.schemas.learning import HistoricalExamImportRequest, HistoricalExamQuestionCreate, HistoricalExamQuestionResponse, HistoricalExamRanking
+from app.schemas.learning import (
+    HistoricalExamImportRequest,
+    HistoricalExamPaperResponse,
+    HistoricalExamQuestionCorrections,
+    HistoricalExamQuestionCreate,
+    HistoricalExamQuestionResponse,
+    HistoricalExamRanking,
+    HistoricalExamSourceQuestionCreate,
+)
 from app.services.audit import record_event
 from app.services.storage import storage
 from ml.concept_mapping.semantic_matcher import ConceptDocument, ConceptMatch, ConceptMatcher, MATCHER_VERSION
 from ml.concept_mapping.text_cleaner import clean_text
-from ml.preprocessing.ocr_processor import run_pdf_ocr
-from ml.preprocessing.question_parser import parse_question_records
+from ml.preprocessing.exam_pdf import mark_exam_page, question_paper_has_text, select_question_paper_extraction
+from ml.preprocessing.ocr_processor import run_pdf_ocr_pages
+from ml.preprocessing.question_parser import ParsedQuestion, parse_question_records
 from app.services.syllabus_service import extract_declared_course_codes
 
 router = APIRouter()
@@ -150,20 +161,52 @@ async def import_question_paper_pdf(
             raise HTTPException(status_code=422, detail="Encrypted question papers are not supported")
         if len(reader.pages) > settings.max_pdf_pages:
             raise HTTPException(status_code=413, detail="Question paper exceeds the configured page limit")
-        text = "\n".join(f"[[PAGE {index}]]\n{page.extract_text() or ''}" for index, page in enumerate(reader.pages, start=1))[: settings.max_extracted_text_chars]
+        pages = list(reader.pages)
+        chunks: list[str] = []
+        ocr_candidates: list[int] = []
+        replaced_characters = 0
+        extracted_length = 0
+        for index, page in enumerate(pages, start=1):
+            page_text = page.extract_text() or ""
+            chunk = mark_exam_page(index, page_text)
+            required = len(chunk) + bool(chunks)
+            if extracted_length + required > settings.max_extracted_text_chars:
+                raise HTTPException(status_code=413, detail="Question paper text exceeds the configured extraction limit")
+            if settings.ocr_enabled and not question_paper_has_text(page_text):
+                ocr_candidates.append(index)
+                replaced_characters += len(chunk) - len(mark_exam_page(index, ""))
+            chunks.append(chunk)
+            extracted_length += required
     except HTTPException:
         raise
     except Exception as exc:
         raise HTTPException(status_code=422, detail="The uploaded PDF could not be read") from exc
-    if len(text.strip()) < 20 and settings.ocr_enabled:
+    ocr_pages: dict[int, str] = {}
+    if ocr_candidates:
+        # Reserve the original page separators and all retained digital text
+        # before asking the OCR engine to read the remaining page bodies.
+        ocr_budget = settings.max_extracted_text_chars - extracted_length + replaced_characters
+        if ocr_budget < 1:
+            raise HTTPException(status_code=413, detail="Question paper OCR text exceeds the configured extraction limit")
         with tempfile.TemporaryDirectory() as directory:
             pdf_path = Path(directory) / "question-paper.pdf"
             pdf_path.write_bytes(data)
             try:
-                text = run_pdf_ocr(str(pdf_path), settings.max_extracted_text_chars)
-            except RuntimeError as exc:
-                raise HTTPException(status_code=503, detail=str(exc)) from exc
-    if len(text.strip()) < 20:
+                recognized = await run_in_threadpool(run_pdf_ocr_pages, str(pdf_path), ocr_candidates, ocr_budget)
+            except (RuntimeError, OSError) as exc:
+                logger.warning("Question paper OCR failed (%s)", type(exc).__name__)
+                raise HTTPException(status_code=503, detail="Question paper OCR is unavailable or failed") from exc
+            except ValueError as exc:
+                raise HTTPException(status_code=413, detail="Question paper OCR text exceeds the configured extraction limit") from exc
+        for number in ocr_candidates:
+            body = recognized.get(number, "")
+            if body.strip():
+                chunks[number - 1] = mark_exam_page(number, body)
+                ocr_pages[number] = body
+    text = "\n".join(chunks)
+    if len(text) > settings.max_extracted_text_chars:
+        raise HTTPException(status_code=413, detail="Question paper OCR text exceeds the configured extraction limit")
+    if not question_paper_has_text(text):
         raise HTTPException(status_code=422, detail="No readable text found; enable OCR for scanned question papers")
     _assert_document_course(text, course)
     source_filename = Path(file.filename or source).name[:500]
@@ -176,12 +219,23 @@ async def import_question_paper_pdf(
     ))
     if duplicate_resource is not None:
         raise HTTPException(status_code=409, detail="This question-paper PDF has already been imported for the subject")
+    extraction = select_question_paper_extraction(
+        pages, text, max_chars=settings.max_extracted_text_chars, part_a_is_quiz=part_a_is_quiz,
+        ocr_pages=ocr_pages,
+    )
+    if extraction.text != text:
+        _assert_document_course(extraction.text, course)
     try:
         storage.put_bytes(storage_key, data, content_type="application/pdf")
         source_resource = Resource(course_id=course_id, title=source_filename[:240], kind="historical_exam_pdf", storage_key=storage_key, checksum=checksum, processing_status="ready")
         db.add(source_resource)
         db.flush()
-        return _persist_parsed_questions(course_id, source, exam_year, text, current_user, db, assessment_type=assessment_type, question_format=question_format, part_a_is_quiz=part_a_is_quiz, source_document=source_filename, source_resource_id=source_resource.id)
+        return _persist_parsed_questions(
+            course_id, source, exam_year, text, current_user, db,
+            assessment_type=assessment_type, question_format=question_format, part_a_is_quiz=part_a_is_quiz,
+            source_document=source_filename, source_resource_id=source_resource.id,
+            parsed_questions=extraction.questions, extraction_mode=extraction.mode,
+        )
     except Exception:
         db.rollback()
         try:
@@ -191,27 +245,54 @@ async def import_question_paper_pdf(
         raise
 
 
-def _persist_parsed_questions(course_id: str, source: str, exam_year: int, text: str, user: User, db: Session, *, assessment_type: str = "unknown", question_format: str = "unknown", part_a_is_quiz: bool = True, source_document: str = "", source_resource_id: str | None = None) -> list[HistoricalExamQuestionResponse]:
+def _import_question_identity(
+    course_id: str, source: str, source_document: str, exam_year: int,
+    row: ParsedQuestion | HistoricalExamQuestion,
+) -> str:
+    """Fingerprint the original duplicate key so review edits never turn a reimport into a new row."""
+    parts = (
+        course_id, source, source_document, exam_year, row.prompt, row.paper_part,
+        row.question_kind, row.source_page, row.question_number, row.subpart,
+    )
+    return hashlib.sha256(json.dumps(parts, separators=(",", ":")).encode("utf-8")).hexdigest()
+
+
+def _persist_parsed_questions(
+    course_id: str, source: str, exam_year: int, text: str, user: User, db: Session, *,
+    assessment_type: str = "unknown", question_format: str = "unknown", part_a_is_quiz: bool = True,
+    source_document: str = "", source_resource_id: str | None = None,
+    parsed_questions: list[ParsedQuestion] | None = None, extraction_mode: str = "text",
+) -> list[HistoricalExamQuestionResponse]:
     """Parse paper text, skip exact duplicate imports, and persist new question rows."""
-    parsed_questions = parse_question_records(text, part_a_is_quiz=part_a_is_quiz)
+    if parsed_questions is None:
+        parsed_questions = parse_question_records(text, part_a_is_quiz=part_a_is_quiz)
     if not parsed_questions:
         raise HTTPException(status_code=422, detail="No questions could be extracted")
     questions = []
+    seen_import_identities: set[str] = set()
     matcher = _concept_matcher(course_id, db)
     for parsed in parsed_questions:
         prompt = parsed.prompt
-        duplicate = db.scalar(select(HistoricalExamQuestion).where(
-            HistoricalExamQuestion.course_id == course_id,
-            HistoricalExamQuestion.source == source,
-            HistoricalExamQuestion.exam_year == exam_year,
-            HistoricalExamQuestion.source_document == source_document,
-            HistoricalExamQuestion.prompt == prompt,
-            HistoricalExamQuestion.paper_part == parsed.paper_part,
-            HistoricalExamQuestion.question_kind == parsed.question_kind,
-            HistoricalExamQuestion.source_page == parsed.source_page,
-            HistoricalExamQuestion.question_number == parsed.question_number,
-            HistoricalExamQuestion.subpart == parsed.subpart,
-        ))
+        identity = _import_question_identity(course_id, source, source_document, exam_year, parsed)
+        if identity in seen_import_identities:
+            continue
+        seen_import_identities.add(identity)
+        duplicate = db.scalar(select(HistoricalExamQuestion.id).where(or_(
+            HistoricalExamQuestion.import_identity == identity,
+            and_(
+                HistoricalExamQuestion.import_identity.is_(None),
+                HistoricalExamQuestion.course_id == course_id,
+                HistoricalExamQuestion.source == source,
+                HistoricalExamQuestion.exam_year == exam_year,
+                HistoricalExamQuestion.source_document == source_document,
+                HistoricalExamQuestion.prompt == prompt,
+                HistoricalExamQuestion.paper_part == parsed.paper_part,
+                HistoricalExamQuestion.question_kind == parsed.question_kind,
+                HistoricalExamQuestion.source_page == parsed.source_page,
+                HistoricalExamQuestion.question_number == parsed.question_number,
+                HistoricalExamQuestion.subpart == parsed.subpart,
+            ),
+        )).limit(1))
         if duplicate:
             continue
         match = _concept_for_prompt(prompt, course_id, db, matcher=matcher)
@@ -219,13 +300,18 @@ def _persist_parsed_questions(course_id: str, source: str, exam_year: int, text:
         detected_assessment = parsed.assessment_type or assessment_type
         detected_format = parsed.question_format if parsed.question_format != "unknown" else question_format
         question = HistoricalExamQuestion(course_id=course_id, source=source, source_document=source_document, source_resource_id=source_resource_id, exam_year=exam_year, prompt=prompt, concept_id=match.concept_id, topic_label=match.label, difficulty=None, paper_part=parsed.paper_part, question_kind=question_kind, question_number=parsed.question_number, subpart=parsed.subpart, marks=parsed.marks, source_page=parsed.source_page, assessment_type=detected_assessment, question_format=detected_format, mapping_confidence=match.confidence, review_status="pending_review")
+        question.import_identity = identity
         question.mapping_metadata = match.as_metadata()
         questions.append(question)
     if not questions:
         raise HTTPException(status_code=409, detail="This paper has already been imported")
     db.add_all(questions)
     mapping_statuses = Counter(str(question.mapping_metadata.get("status", "unknown")) for question in questions)
-    record_event(db, "historical_exam_imported", user.id, metadata={"course_id": course_id, "year": exam_year, "question_count": len(questions), "matcher_version": MATCHER_VERSION, "mapping_statuses": dict(mapping_statuses)})
+    record_event(db, "historical_exam_imported", user.id, metadata={
+        "course_id": course_id, "year": exam_year, "question_count": len(questions),
+        "matcher_version": MATCHER_VERSION, "mapping_statuses": dict(mapping_statuses),
+        "extraction_mode": extraction_mode,
+    })
     db.flush()
     responses = [HistoricalExamQuestionResponse.model_validate(question) for question in questions]
     db.commit()
@@ -290,21 +376,32 @@ def historical_frequency(
     course_id: str,
     year_from: int | None = Query(default=None, ge=1900, le=2100),
     year_to: int | None = Query(default=None, ge=1900, le=2100),
+    search: str | None = Query(default=None, max_length=200),
     assessment_type: str | None = Query(default=None, pattern="^(quiz|test|see|assignment|lab|practice|unknown)$"),
+    question_format: str | None = Query(default=None, pattern="^(objective|short|long|numerical|coding|practical|unknown)$"),
+    topic: str | None = Query(default=None, max_length=120),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> dict:
-    """Summarize question counts by mapped topic and examination year for one subject."""
+    """Summarize reviewed evidence using the same year, text, topic, assessment, and format filters as the archive."""
     _course_for_user(course_id, current_user, db)
     if year_from is not None and year_to is not None and year_from > year_to:
         raise HTTPException(status_code=422, detail="The start year must not exceed the end year")
+    search_term = search.strip() if search else ""
+    topic_term = topic.strip() if topic else ""
     query = select(HistoricalExamQuestion).where(HistoricalExamQuestion.course_id == course_id, HistoricalExamQuestion.review_status == "verified")
     if year_from is not None:
         query = query.where(HistoricalExamQuestion.exam_year >= year_from)
     if year_to is not None:
         query = query.where(HistoricalExamQuestion.exam_year <= year_to)
+    if search_term:
+        query = query.where(HistoricalExamQuestion.prompt.ilike(f"%{search_term}%"))
     if assessment_type:
         query = query.where(HistoricalExamQuestion.assessment_type == assessment_type)
+    if question_format:
+        query = query.where(HistoricalExamQuestion.question_format == question_format)
+    if topic_term:
+        query = query.where(HistoricalExamQuestion.topic_label.ilike(f"%{topic_term}%"))
     questions = db.scalars(query).all()
     quiz_count = sum(question.question_kind == "quiz" for question in questions)
     main_questions = [question for question in questions if question.question_kind == "main"]
@@ -334,7 +431,105 @@ def historical_frequency(
     return {"course_id": course_id, "question_count": len(questions), "main_question_count": len(main_questions), "mapped_main_question_count": len(mapped_main_questions), "unmapped_main_question_count": unmapped_main_count, "quiz_count": quiz_count, "year_from": year_from, "year_to": year_to, "topics": topics}
 
 
-@router.post("/questions/{question_id}/review")
+def _validate_source_page(resource: Resource | None, page: int) -> None:
+    """Check a transcribed or corrected page against the original private PDF."""
+    if resource is None or not resource.storage_key:
+        raise HTTPException(status_code=422, detail="A retained question-paper PDF is required to set a source page")
+    try:
+        with storage.materialize(resource.storage_key) as path:
+            page_count = len(PdfReader(str(path), strict=False).pages)
+    except Exception as exc:
+        raise HTTPException(status_code=422, detail="The retained source PDF could not be checked") from exc
+    if page > page_count:
+        raise HTTPException(status_code=422, detail="The source page exceeds the retained PDF's page count")
+
+
+def _lock_source_paper(db: Session, resource_id: str) -> None:
+    """Serialize source-row changes on the same paper in PostgreSQL and SQLite."""
+    db.execute(update(Resource).where(Resource.id == resource_id).values(processing_status=Resource.processing_status))
+
+
+def _check_source_location(
+    db: Session, row: HistoricalExamQuestion, *, verified_only: bool = False,
+) -> None:
+    """Require a distinct printed location for a new row or newly verified evidence."""
+    if row.source_resource_id is None or row.source_page is None or not row.question_number:
+        return
+    existing = select(HistoricalExamQuestion.id).where(
+        HistoricalExamQuestion.source_resource_id == row.source_resource_id,
+        HistoricalExamQuestion.source_page == row.source_page,
+        func.coalesce(func.upper(HistoricalExamQuestion.paper_part), "") == (row.paper_part or "").upper(),
+        func.lower(func.trim(HistoricalExamQuestion.question_number)) == row.question_number.strip().lower(),
+        func.coalesce(func.lower(func.trim(HistoricalExamQuestion.subpart)), "") == (row.subpart or "").strip().lower(),
+    )
+    if row.id is not None:
+        existing = existing.where(HistoricalExamQuestion.id != row.id)
+    if verified_only:
+        existing = existing.where(HistoricalExamQuestion.review_status == "verified")
+    if db.scalar(existing.limit(1)) is not None:
+        raise HTTPException(status_code=409, detail="A question already uses this printed location in the source PDF")
+
+
+@router.get("/papers", response_model=list[HistoricalExamPaperResponse])
+def list_source_papers(
+    course_id: str,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> list[HistoricalExamPaperResponse]:
+    """List a subject's retained PDFs independently of the question filters."""
+    _course_for_user(course_id, current_user, db)
+    rows = db.execute(
+        select(Resource.id, Resource.title, HistoricalExamQuestion.source, HistoricalExamQuestion.exam_year)
+        .join(HistoricalExamQuestion, HistoricalExamQuestion.source_resource_id == Resource.id)
+        .where(
+            Resource.course_id == course_id, HistoricalExamQuestion.course_id == course_id,
+            Resource.kind == "historical_exam_pdf", Resource.storage_key.is_not(None),
+        )
+        .distinct()
+        .order_by(HistoricalExamQuestion.exam_year.desc(), Resource.title, Resource.id)
+    )
+    return [HistoricalExamPaperResponse(id=resource, title=title, source=source, exam_year=year) for resource, title, source, year in rows]
+
+
+@router.post("/papers/{resource_id}/questions", response_model=HistoricalExamQuestionResponse, status_code=201)
+def add_source_question(
+    resource_id: str,
+    payload: HistoricalExamSourceQuestionCreate,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> HistoricalExamQuestionResponse:
+    """Add an omitted printed row as pending evidence under an existing retained paper."""
+    resource = _source_paper_for_user(db, resource_id, current_user)
+    _validate_source_page(resource, payload.source_page)
+    _lock_source_paper(db, resource.id)
+    original = db.scalar(select(HistoricalExamQuestion).where(
+        HistoricalExamQuestion.source_resource_id == resource.id,
+        HistoricalExamQuestion.course_id == resource.course_id,
+    ).order_by(HistoricalExamQuestion.id).limit(1))
+    if original is None:
+        raise HTTPException(status_code=404, detail="Source paper has no saved import metadata")
+    row = HistoricalExamQuestion(
+        **payload.model_dump(), course_id=original.course_id, source=original.source,
+        exam_year=original.exam_year, source_document=original.source_document, source_resource_id=resource.id,
+        review_status="pending_review", question_format="unknown",
+    )
+    _check_source_location(db, row)
+    match = _concept_for_prompt(row.prompt, row.course_id, db)
+    row.concept_id = match.concept_id
+    row.topic_label = match.label
+    row.mapping_confidence = match.confidence
+    row.mapping_metadata = match.as_metadata()
+    db.add(row)
+    db.flush()
+    record_event(db, "historical_exam_source_question_added", current_user.id, metadata={
+        "course_id": row.course_id, "source_resource_id": resource.id, "question_id": row.id,
+    })
+    response = HistoricalExamQuestionResponse.model_validate(row)
+    db.commit()
+    return response
+
+
+@router.post("/questions/{question_id}/review", response_model=HistoricalExamQuestionResponse)
 def review_question(
     question_id: str,
     status: str = Query(..., pattern="^(verified|rejected|pending_review)$"),
@@ -343,15 +538,45 @@ def review_question(
     question_format: str | None = Query(default=None, pattern="^(objective|short|long|numerical|coding|practical|unknown)$"),
     concept_id: str | None = Query(default=None),
     clear_concept: bool = Query(default=False),
+    corrections: HistoricalExamQuestionCorrections | None = None,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
-) -> dict:
-    """Let the course owner verify or reject an imported historical question record."""
+) -> HistoricalExamQuestionResponse:
+    """Save a review decision and source-bound corrections in one transaction."""
     question = db.scalar(select(HistoricalExamQuestion).join(Course, Course.id == HistoricalExamQuestion.course_id).where(HistoricalExamQuestion.id == question_id, Course.owner_id == current_user.id))
     if question is None and current_user.role in {"admin", "instructor"}:
         question = db.get(HistoricalExamQuestion, question_id)
     if question is None:
         raise HTTPException(status_code=404, detail="Question record not found")
+    if question.source_resource_id:
+        _lock_source_paper(db, question.source_resource_id)
+        db.refresh(question)
+    changes = {
+        name: value
+        for name, value in (corrections.model_dump(exclude_unset=True).items() if corrections else ())
+        if getattr(question, name) != value
+    }
+    new_page = changes.get("source_page")
+    if isinstance(new_page, int):
+        resource = db.scalar(select(Resource).where(
+            Resource.id == question.source_resource_id,
+            Resource.course_id == question.course_id,
+            Resource.kind == "historical_exam_pdf",
+        ))
+        _validate_source_page(resource, new_page)
+    concept = None
+    if concept_id is not None and not clear_concept:
+        concept = next((item for item in _verified_syllabus_concepts(question.course_id, db) if item.id == concept_id), None)
+        if concept is None:
+            raise HTTPException(status_code=404, detail="Verified syllabus concept not found for this subject")
+    if changes and question.import_identity is None:
+        question.import_identity = _import_question_identity(
+            question.course_id, question.source, question.source_document, question.exam_year, question,
+        )
+    for name, value in changes.items():
+        setattr(question, name, value)
+    if status == "verified":
+        _check_source_location(db, question, verified_only=True)
     question.review_status = status
     if difficulty is not None:
         question.difficulty = difficulty
@@ -359,35 +584,44 @@ def review_question(
         question.assessment_type = assessment_type
     if question_format is not None:
         question.question_format = question_format
-    if clear_concept:
+    if clear_concept or ("prompt" in changes and concept is None):
         question.concept_id = None
         question.topic_label = "Unmapped"
         question.mapping_confidence = None
         question.mapping_metadata = _manual_mapping_metadata(status="cleared")
-    elif concept_id is not None:
-        concept = next((item for item in _verified_syllabus_concepts(question.course_id, db) if item.id == concept_id), None)
-        if concept is None:
-            raise HTTPException(status_code=404, detail="Verified syllabus concept not found for this subject")
+    elif concept is not None:
         question.concept_id = concept.id
         question.topic_label = concept.name
         question.mapping_confidence = 1.0
         question.mapping_metadata = _manual_mapping_metadata(status="manual", concept_id=concept.id)
+    record_event(db, "historical_exam_question_reviewed", current_user.id, metadata={
+        "question_id": question.id, "course_id": question.course_id, "status": status,
+        "corrected_fields": ",".join(sorted(changes)),
+    })
+    response = HistoricalExamQuestionResponse.model_validate(question)
     db.commit()
-    return {"id": question.id, "review_status": question.review_status, "difficulty": question.difficulty, "assessment_type": question.assessment_type, "question_format": question.question_format, "concept_id": question.concept_id, "topic_label": question.topic_label}
+    return response
+
+
+def _source_paper_for_user(db: Session, resource_id: str, user: User) -> Resource:
+    """Resolve a private stored exam paper using the archive access rules."""
+    resource = db.scalar(select(Resource).join(Course, Course.id == Resource.course_id).where(
+        Resource.id == resource_id,
+        Resource.kind == "historical_exam_pdf",
+        Course.owner_id == user.id,
+    ))
+    if resource is None and user.role in {"admin", "instructor"}:
+        resource = db.scalar(select(Resource).where(Resource.id == resource_id, Resource.kind == "historical_exam_pdf"))
+    if resource is None or not resource.storage_key:
+        raise HTTPException(status_code=404, detail="Source paper not found")
+    return resource
 
 
 @router.get("/papers/{resource_id}")
 def get_source_paper(resource_id: str, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)) -> Response:
     """Serve the retained source PDF for an owned imported paper with page context."""
-    resource = db.scalar(select(Resource).join(Course, Course.id == Resource.course_id).where(
-        Resource.id == resource_id,
-        Resource.kind == "historical_exam_pdf",
-        Course.owner_id == current_user.id,
-    ))
-    if resource is None and current_user.role in {"admin", "instructor"}:
-        resource = db.scalar(select(Resource).where(Resource.id == resource_id, Resource.kind == "historical_exam_pdf"))
-    if resource is None or not resource.storage_key:
-        raise HTTPException(status_code=404, detail="Source paper not found")
+    resource = _source_paper_for_user(db, resource_id, current_user)
+    assert resource.storage_key is not None
     filename = quote(Path(resource.title).name or "question-paper.pdf")
     return Response(
         content=storage.read_bytes(resource.storage_key),

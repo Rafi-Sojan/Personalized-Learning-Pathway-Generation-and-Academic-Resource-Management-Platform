@@ -1,27 +1,31 @@
 import logging
 import time
 import uuid
+from hmac import compare_digest
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException, Request, Response
+from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from redis import Redis
 from sqlalchemy import select, text
+from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.orm import Session
 
 from app.api.v1 import router
 from app.core.config import settings
 from app.core.logging import configure_logging
-from app.core.metrics import metrics
+from app.core.metrics import metrics, render_document_metrics
 from app.db.base import Base
-from app.db.session import engine, SessionLocal
+from app.db.session import engine, get_db, SessionLocal
 from app.models import User
+from app.services.document_processing import document_processing_snapshot
 
 
 def init_database() -> None:
     """Prepare local storage and an optional initial administrator outside production."""
     Path(settings.upload_dir).mkdir(parents=True, exist_ok=True)
     Path(settings.processed_dir).mkdir(parents=True, exist_ok=True)
-    if settings.environment.lower() == "production":
+    if settings.environment.strip().lower() == "production":
         return
     Base.metadata.create_all(bind=engine)
     db = SessionLocal()
@@ -66,9 +70,10 @@ async def security_headers(request, call_next):
     response.headers["X-Frame-Options"] = "DENY"
     response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
     response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
-    response.headers["Content-Security-Policy"] = "default-src 'self'; connect-src 'self' http://localhost:8000 http://localhost:5173; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'"
+    response.headers["Content-Security-Policy"] = "default-src 'self'; connect-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'"
     response.headers["X-Request-ID"] = request_id
-    metrics.observe_request(request.method, request.url.path, response.status_code)
+    route_path = getattr(request.scope.get("route"), "path", "/unmatched")
+    metrics.observe_request(request.method, route_path, response.status_code)
     audit_logger.info("request_id=%s method=%s path=%s status=%s duration_ms=%.2f", request_id, request.method, request.url.path, response.status_code, (time.perf_counter() - started) * 1000)
     return response
 
@@ -93,8 +98,15 @@ def readiness() -> dict[str, str]:
 
 
 @app.get("/metrics", include_in_schema=False)
-def metrics_endpoint(request: Request) -> Response:
-    """Expose Prometheus counters only when optional bearer-token protection passes."""
-    if settings.metrics_auth_token and request.headers.get("Authorization") != f"Bearer {settings.metrics_auth_token}":
+def metrics_endpoint(request: Request, db: Session = Depends(get_db)) -> Response:
+    """Expose authorized HTTP counters and durable processing state shared by workers."""
+    expected_authorization = f"Bearer {settings.metrics_auth_token}"
+    supplied_authorization = request.headers.get("Authorization", "")
+    if settings.metrics_auth_token and not compare_digest(supplied_authorization, expected_authorization):
         raise HTTPException(status_code=401, detail="Metrics authentication required")
-    return Response(content=metrics.render_prometheus(), media_type="text/plain; version=0.0.4")
+    try:
+        counts, oldest = document_processing_snapshot(db)
+    except SQLAlchemyError as exc:
+        raise HTTPException(status_code=503, detail="Document processing metrics are unavailable") from exc
+    document_metrics = render_document_metrics(counts, oldest, settings.worker_timeout_seconds)
+    return Response(content=metrics.render_prometheus() + document_metrics, media_type="text/plain; version=0.0.4")

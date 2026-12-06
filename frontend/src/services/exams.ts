@@ -15,12 +15,15 @@ export const getExamQuestions = (courseId: string, yearFrom?: number, yearTo?: n
 }
 /** Load concept rankings derived from a course's historical question evidence. */
 export const getExamRankings = (courseId: string) => api<HistoricalRanking[]>(`/exams/rankings?course_id=${encodeURIComponent(courseId)}`)
-/** Load topic counts, yearly recurrence, and repeated prompts for a subject. */
-export const getExamFrequency = (courseId: string, yearFrom?: number, yearTo?: number, assessmentType?: string) => {
+/** Load topic counts using the same active evidence filters as the question archive. */
+export const getExamFrequency = (courseId: string, yearFrom?: number, yearTo?: number, search?: string, assessmentType?: string, questionFormat?: string, topic?: string) => {
   const params = new URLSearchParams({ course_id: courseId })
   if (yearFrom) params.set('year_from', String(yearFrom))
   if (yearTo) params.set('year_to', String(yearTo))
+  if (search) params.set('search', search)
   if (assessmentType) params.set('assessment_type', assessmentType)
+  if (questionFormat) params.set('question_format', questionFormat)
+  if (topic) params.set('topic', topic)
   return api<HistoricalFrequency>(`/exams/frequency?${params.toString()}`)
 }
 /** Import paper text and metadata for server-side question parsing. */
@@ -38,15 +41,41 @@ export const importExamPaperPdf = (courseId: string, source: string, examYear: n
   return api<HistoricalQuestion[]>(`/exams/import-pdf?course_id=${encodeURIComponent(courseId)}`, { method: 'POST', body })
 }
 
-/** Save a human review decision for a parsed question and its concept mapping. */
-export const reviewExamQuestion = (questionId: string, status: 'verified' | 'rejected' | 'pending_review', difficulty?: number, assessmentType?: string, questionFormat?: string, conceptId?: string | null) => {
+export type QuestionReviewOptions = {
+  difficulty?: number
+  assessmentType?: string
+  questionFormat?: string
+  conceptId?: string | null
+  corrections?: Partial<Pick<HistoricalQuestion, 'prompt' | 'paper_part' | 'question_kind' | 'question_number' | 'subpart' | 'marks' | 'source_page' | 'difficulty'>>
+}
+
+export type HistoricalPaper = { id: string; title: string; source: string; exam_year: number }
+export type SourceQuestionInput = Pick<HistoricalQuestion, 'prompt' | 'paper_part' | 'question_kind' | 'subpart' | 'marks' | 'assessment_type'> & {
+  question_number: string
+  source_page: number
+}
+
+/** List retained papers without applying the archive's question filters. */
+export const getExamPapers = (courseId: string) => api<HistoricalPaper[]>(`/exams/papers?course_id=${encodeURIComponent(courseId)}`)
+
+/** Save a transcribed row as pending evidence attached to its original paper. */
+export const addExamSourceQuestion = (paperId: string, question: SourceQuestionInput) => api<HistoricalQuestion>(
+  `/exams/papers/${encodeURIComponent(paperId)}/questions`,
+  { method: 'POST', body: JSON.stringify(question) },
+)
+
+/** Save the decision, mapping, and any source-field corrections together. */
+export const reviewExamQuestion = (questionId: string, status: 'verified' | 'rejected' | 'pending_review', options: QuestionReviewOptions = {}) => {
   const params = new URLSearchParams({ status })
-  if (difficulty) params.set('difficulty', String(difficulty))
-  if (assessmentType) params.set('assessment_type', assessmentType)
-  if (questionFormat) params.set('question_format', questionFormat)
-  if (conceptId) params.set('concept_id', conceptId)
-  else if (conceptId === null) params.set('clear_concept', 'true')
-  return api<{ id: string; review_status: string; difficulty: number | null; assessment_type: string; question_format: string; concept_id: string | null; topic_label: string }>(`/exams/questions/${encodeURIComponent(questionId)}/review?${params.toString()}`, { method: 'POST' })
+  if (options.difficulty) params.set('difficulty', String(options.difficulty))
+  if (options.assessmentType) params.set('assessment_type', options.assessmentType)
+  if (options.questionFormat) params.set('question_format', options.questionFormat)
+  if (options.conceptId) params.set('concept_id', options.conceptId)
+  else if (options.conceptId === null) params.set('clear_concept', 'true')
+  return api<HistoricalQuestion>(`/exams/questions/${encodeURIComponent(questionId)}/review?${params.toString()}`, {
+    method: 'POST',
+    body: options.corrections ? JSON.stringify(options.corrections) : undefined,
+  })
 }
 
 /** Load an authenticated original paper PDF for source-page inspection. */

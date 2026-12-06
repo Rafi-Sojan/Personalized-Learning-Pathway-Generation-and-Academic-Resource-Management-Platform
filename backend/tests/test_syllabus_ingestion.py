@@ -34,8 +34,12 @@ def test_rvce_2022_inline_unit_and_colon_subtopics() -> None:
 
 def test_labeled_syllabus_facts_remain_distinct_from_map_topics() -> None:
     """Retain outcomes and assessment policy as facts rather than concept nodes."""
-    facts = extract_syllabus_facts("[[PAGE 2]]\nCourse Outcomes: CO1 Apply algorithms\nCIE assessment: Quiz and descriptive test")
-    assert [(fact.record_type, fact.source_page) for fact in facts] == [("outcome", 2), ("assessment", 2)]
+    facts = extract_syllabus_facts("[[PAGE 2]]\nUnit I: Foundations 09 Hrs.\nCourse Outcomes: CO1 Apply algorithms\nCIE assessment: Quiz and descriptive test")
+    assert [(fact.record_type, fact.source_page, fact.unit_label) for fact in facts] == [
+        ("unit", 2, "I"),
+        ("outcome", 2, "I"),
+        ("assessment", 2, "I"),
+    ]
 
 
 def test_prerequisite_candidates_require_explicit_syllabus_language() -> None:
@@ -103,6 +107,25 @@ def test_declared_course_code_detection_uses_institutional_code_shapes() -> None
     assert extract_declared_course_codes(text) == {"AI253IA", "21CS45"}
 
 
+def test_wrapped_topic_uses_its_actual_start_page_and_joins_split_words() -> None:
+    """Track child offsets across pages before repairing a printed line break."""
+    text = """[[PAGE 16]]
+UNIT III 09 Hrs.
+Multivariable Calculus: Functions of several variables,
+[[PAGE 17]]
+com-
+posite functions and chain rule, total derivatives.
+"""
+    topics = extract_syllabus_topics(text)
+    assert [(topic.name, topic.source_page, topic.unit_label) for topic in topics] == [
+        ("Multivariable Calculus", 16, "III"),
+        ("Functions of several variables", 16, "III"),
+        ("composite functions and chain rule", 17, "III"),
+        ("total derivatives", 17, "III"),
+    ]
+    assert topics[2].parent_label == "Multivariable Calculus"
+
+
 def test_course_profile_retains_aliases_modalities_units_and_cie_scope() -> None:
     """Extract reviewable planning facts without collapsing alias codes or assessment scope."""
     text = """[[PAGE 11]]
@@ -156,6 +179,114 @@ def test_topic_extraction_assigns_monotonic_unit_sequence() -> None:
     """Provide a machine-safe source order even when printed labels use mixed styles."""
     topics = extract_syllabus_topics("UNIT I 09 Hrs.\nBasics\nMODULE 2 06 Hrs.\nApplications")
     assert [(topic.name, topic.unit_sequence) for topic in topics] == [("Basics", 1), ("Applications", 2)]
+
+
+def test_syllabus_topic_extraction_keeps_parenthesized_unit_hours_out_of_topic_titles() -> None:
+    """Recognize common PDF unit-hour punctuation without leaking it into map nodes."""
+    topics = extract_syllabus_topics("Unit III: Multiple Integrals (09 Hrs.)\nDouble integrals")
+    assert [(topic.name, topic.unit_label, topic.unit_hours) for topic in topics] == [
+        ("Multiple Integrals", "III", 9.0),
+        ("Double integrals", "III", 9.0),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("heading", "expected_label", "expected_title", "expected_hours"),
+    [
+        ("Unit I: (09 Hrs.)", "I", "", 9.0),
+        ("MODULE 2: Applications (06 Hours)", "2", "Applications", 6.0),
+        ("CHAPTER-III. Graph Theory 9 Hrs.", "III", "Graph Theory", 9.0),
+        ("Unit V : Statistics - 09 Hrs.", "V", "Statistics", 9.0),
+    ],
+)
+def test_syllabus_topic_extraction_handles_common_unit_heading_variants(
+    heading: str,
+    expected_label: str,
+    expected_title: str,
+    expected_hours: float,
+) -> None:
+    """Accept PDF punctuation variants while preserving a stable printed unit label."""
+    topics = extract_syllabus_topics(f"{heading}\nCore topic")
+    assert all(topic.unit_label == expected_label and topic.unit_hours == expected_hours for topic in topics)
+    assert [topic.name for topic in topics] == ([expected_title] if expected_title else []) + ["Core topic"]
+
+
+@pytest.mark.parametrize(
+    ("heading", "expected_label", "expected_title", "expected_hours"),
+    [
+        ("MODULE\n2: Applications\n(06 Hours)", "2", "Applications", 6.0),
+        ("CHAPTER\nIII. Graph Theory\n9 Hrs.", "III", "Graph Theory", 9.0),
+        ("UNIT-I\n09 Hrs.", "I", "", 9.0),
+    ],
+)
+def test_syllabus_topic_extraction_coalesces_split_module_and_chapter_headings(
+    heading: str,
+    expected_label: str,
+    expected_title: str,
+    expected_hours: float,
+) -> None:
+    """Recover a unit identity when PDF text splits a MODULE or CHAPTER label across lines."""
+    text = f"[[PAGE 12]]\n{heading}\nCore topic"
+    topics = extract_syllabus_topics(text)
+    profile = extract_course_profile(text)
+
+    expected_topics = [expected_title, "Core topic"] if expected_title else ["Core topic"]
+    assert [(topic.name, topic.unit_label, topic.unit_hours, topic.source_page) for topic in topics] == [
+        (name, expected_label, expected_hours, 12) for name in expected_topics
+    ]
+    assert [(unit.label, unit.title, unit.hours, unit.source_page) for unit in profile.units] == [
+        (expected_label, expected_title, expected_hours, 12),
+    ]
+
+
+def test_bare_unit_headings_preserve_the_first_topics_and_next_unit() -> None:
+    """Keep teaching lines independent when no printed hours cell follows the unit label."""
+    text = """[[PAGE 2]]
+Unit-I
+Matrices
+Unit circle
+Eigenvalues
+Unit-II
+Differential equations
+"""
+    topics = extract_syllabus_topics(text)
+    assert [(topic.unit_label, topic.name) for topic in topics] == [
+        ("I", "Matrices"),
+        ("I", "Unit circle"),
+        ("I", "Eigenvalues"),
+        ("II", "Differential equations"),
+    ]
+    assert [(unit.label, unit.title, unit.hours) for unit in extract_course_profile(text).units] == [
+        ("I", "", None),
+        ("II", "", None),
+    ]
+
+
+def test_repeated_unit_heading_continues_the_existing_unit_without_a_synthetic_topic() -> None:
+    """Keep a page-break continuation in one source unit and omit its decoration label."""
+    text = """[[PAGE 1]]
+Unit I: Matrices 09 Hrs.
+Rank and echelon form;
+[[PAGE 2]]
+Unit I (continued)
+Eigenvalues and eigenvectors
+[[PAGE 3]]
+Unit II: Differential Calculus 09 Hrs.
+Polar curves
+"""
+    topics = extract_syllabus_topics(text)
+    assert [(topic.name, topic.unit_label, topic.unit_sequence, topic.source_page) for topic in topics] == [
+        ("Matrices", "I", 1, 1),
+        ("Rank and echelon form", "I", 1, 1),
+        ("Eigenvalues and eigenvectors", "I", 1, 2),
+        ("Differential Calculus", "II", 2, 3),
+        ("Polar curves", "II", 2, 3),
+    ]
+    profile = extract_course_profile(text)
+    assert [(unit.sequence, unit.label, unit.title, unit.hours) for unit in profile.units] == [
+        (1, "I", "Matrices", 9.0),
+        (2, "II", "Differential Calculus", 9.0),
+    ]
 
 
 @pytest.mark.parametrize(

@@ -1,6 +1,6 @@
 services:
   postgres:
-    image: postgres:16-alpine
+    image: postgres:16.16-alpine3.24@sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d
     environment:
       POSTGRES_DB: learning
       POSTGRES_USER: learning
@@ -16,7 +16,7 @@ services:
       retries: 10
 
   redis:
-    image: redis:7-alpine
+    image: redis:7.4.12-alpine3.22@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
     ports:
       - "127.0.0.1:6379:6379"
     volumes:
@@ -43,6 +43,7 @@ services:
       STORAGE_PREFIX: ${STORAGE_PREFIX:-learning-roadmap}
       STORAGE_ENDPOINT_URL: ${STORAGE_ENDPOINT_URL:-}
       AUDIT_RETENTION_DAYS: ${AUDIT_RETENTION_DAYS:-3650}
+      DOCUMENT_PROCESSING_MODE: ${DOCUMENT_PROCESSING_MODE:-worker}
       DOCUMENT_WORKER_TIMEOUT_SECONDS: ${DOCUMENT_WORKER_TIMEOUT_SECONDS:-120}
       DOCUMENT_MAX_PROCESSING_ATTEMPTS: ${DOCUMENT_MAX_PROCESSING_ATTEMPTS:-3}
       DOCUMENT_RETRY_DELAY_SECONDS: ${DOCUMENT_RETRY_DELAY_SECONDS:-60}
@@ -83,6 +84,7 @@ services:
       dockerfile: backend/Dockerfile
     command: ["python", "scripts/process_documents.py", "--loop"]
     environment:
+      FRONTEND_ORIGIN: ${FRONTEND_ORIGIN:-http://localhost:5173,http://127.0.0.1:5173}
       DATABASE_URL: postgresql+psycopg://learning:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@postgres:5432/learning
       REDIS_URL: redis://redis:6379/0
       SECRET_KEY: ${SECRET_KEY:?Set SECRET_KEY in .env}
@@ -99,6 +101,7 @@ services:
       MAX_UPLOAD_SIZE_MB: ${MAX_UPLOAD_SIZE_MB:-10}
       MAX_PDF_PAGES: ${MAX_PDF_PAGES:-200}
       MAX_EXTRACTED_TEXT_CHARS: ${MAX_EXTRACTED_TEXT_CHARS:-500000}
+      METRICS_AUTH_TOKEN: ${METRICS_AUTH_TOKEN:-}
       AWS_REGION: ${AWS_REGION:-}
       AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-}
       AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-}
@@ -119,7 +122,10 @@ services:
     build:
       context: ./frontend
       args:
-        VITE_API_URL: http://localhost:8000/api/v1
+        VITE_API_URL: ${VITE_API_URL:-http://localhost:8000/api/v1}
+        API_CONNECT_SRC: ${API_CONNECT_SRC:-http://localhost:8000 http://127.0.0.1:8000}
+    environment:
+      API_CONNECT_SRC: ${API_CONNECT_SRC:-http://localhost:8000 http://127.0.0.1:8000}
     ports:
       - "5173:5173"
     depends_on:

@@ -4,6 +4,7 @@ import { Link } from 'react-router-dom'
 import { StatCard } from '../components/common/StatCard'
 import { RoadmapList } from '../components/roadmap/RoadmapList'
 import { useAsync } from '../hooks/useAsync'
+import { readStoredUser } from '../services/auth'
 import { getConcepts } from '../services/concepts'
 import { getCourses } from '../services/courses'
 import { getRoadmap } from '../services/roadmap'
@@ -15,8 +16,7 @@ export function Dashboard() {
   const roadmap = useAsync(useCallback(() => courses.data[0] ? getRoadmap(courses.data[0].id) : Promise.resolve([]), [courses.data]), [])
   const hour = new Date().getHours()
   const greeting = hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening'
-  const storedUser = localStorage.getItem('user')
-  const firstName = storedUser ? (JSON.parse(storedUser) as { name?: string }).name?.trim().split(/\s+/)[0] || 'learner' : 'learner'
+  const firstName = readStoredUser().name?.trim().split(/\s+/)[0] || 'learner'
   const today = new Intl.DateTimeFormat(undefined, { weekday: 'long', month: 'long', day: 'numeric' }).format(new Date())
   return <main>
     <div className="eyebrow">{today}</div>

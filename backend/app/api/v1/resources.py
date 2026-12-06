@@ -1,4 +1,5 @@
 import hashlib
+import logging
 import uuid
 from pathlib import Path
 
@@ -12,10 +13,11 @@ from app.db.session import get_db
 from app.infrastructure.rate_limiter import enforce_rate_limit, expensive_limiter
 from app.models import Concept, Course, Resource as ResourceModel, ResourceConceptMapping, User
 from app.schemas.learning import Resource, ResourceMappingRequest, ResourceMappingResponse
-from app.services.document_processing import process_resource_by_id
+from app.services.document_processing import process_resource_by_id, queue_document_processing
 from app.services.storage import storage
 
 router = APIRouter()
+logger = logging.getLogger(__name__)
 
 
 @router.get("", response_model=list[Resource])
@@ -44,18 +46,26 @@ async def upload_resource(request: Request, file: UploadFile = File(...), course
     key = f"{uuid.uuid4()}.pdf"
     if not data.startswith(b"%PDF-"):
         raise HTTPException(status_code=415, detail="Uploaded content is not a valid PDF")
-    storage.put_bytes(key, data, content_type="application/pdf")
-    safe_title = Path(file.filename or "uploaded.pdf").name[:240]
-    resource = ResourceModel(title=safe_title, kind="pdf", course_id=course_id, concept_id=concept_id, storage_key=key, checksum=hashlib.sha256(data).hexdigest(), duration_minutes=0, processing_status="uploaded")
-    db.add(resource)
-    db.commit()
-    db.refresh(resource)
+    try:
+        storage.put_bytes(key, data, content_type="application/pdf")
+        safe_title = Path(file.filename or "uploaded.pdf").name[:240]
+        resource = ResourceModel(title=safe_title, kind="pdf", course_id=course_id, concept_id=concept_id, storage_key=key, checksum=hashlib.sha256(data).hexdigest(), duration_minutes=0, processing_status="uploaded")
+        db.add(resource)
+        db.commit()
+        db.refresh(resource)
+    except Exception:
+        db.rollback()
+        try:
+            storage.delete(key)
+        except Exception:
+            logger.exception("Failed to remove uncommitted resource object: %s", key)
+        raise
     return Resource.model_validate(resource)
 
 
 @router.post("/{resource_id}/process", response_model=Resource)
 def process_resource(resource_id: str, background_tasks: BackgroundTasks, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)) -> Resource:
-    """Reset an owned resource's processing lifecycle and enqueue background extraction."""
+    """Queue extraction for an owned resource using the configured processing mode."""
     resource = db.scalar(select(ResourceModel).join(Course, Course.id == ResourceModel.course_id, isouter=True).where(ResourceModel.id == resource_id, (ResourceModel.course_id.is_(None)) | (Course.owner_id == current_user.id)))
     if resource is None:
         raise HTTPException(status_code=404, detail="Resource not found")
@@ -63,21 +73,10 @@ def process_resource(resource_id: str, background_tasks: BackgroundTasks, curren
         resource.processing_status = "ready"
         db.commit()
         return Resource.model_validate(resource)
-    resource.processing_status = "queued"
-    resource.processing_attempts = 0
-    resource.processing_error = None
-    resource.processing_started_at = None
-    resource.processing_next_attempt_at = None
-    resource.processed_at = None
-    db.commit()
-    db.refresh(resource)
-    background_tasks.add_task(_process_resource_in_background, resource.id)
+    queued = queue_document_processing(resource, db)
+    if queued and settings.document_processing_mode == "background":
+        background_tasks.add_task(process_resource_by_id, resource.id)
     return Resource.model_validate(resource)
-
-
-def _process_resource_in_background(resource_id: str) -> None:
-    """Run the durable document worker for the resource after the HTTP response."""
-    process_resource_by_id(resource_id)
 
 
 @router.get("/{resource_id}/mappings", response_model=list[ResourceMappingResponse])

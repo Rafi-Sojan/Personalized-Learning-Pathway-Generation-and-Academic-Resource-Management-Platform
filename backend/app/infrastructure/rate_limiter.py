@@ -1,3 +1,4 @@
+import re
 from collections import defaultdict
 from time import monotonic
 
@@ -7,10 +8,14 @@ from app.core.config import settings
 
 
 class RateLimiter:
-    def __init__(self, limit: int = 60, window_seconds: int = 60) -> None:
-        """Configure the request limit and fixed-window duration for this limiter."""
+    def __init__(self, limit: int = 60, window_seconds: int = 60, namespace: str = "default") -> None:
+        """Configure the request limit, fixed-window duration, and stable shared Redis namespace."""
+        normalized_namespace = namespace.strip().lower()
+        if limit < 1 or window_seconds < 1 or re.fullmatch(r"[a-z0-9_-]{1,64}", normalized_namespace) is None:
+            raise ValueError("Rate limiter settings are invalid")
         self.limit = limit
         self.window_seconds = window_seconds
+        self.namespace = normalized_namespace
         self._requests: dict[str, list[float]] = defaultdict(list)
         self._redis = None
         try:
@@ -25,7 +30,7 @@ class RateLimiter:
         """Consume one request for a key and report whether it remains within quota."""
         if self._redis is not None:
             try:
-                redis_key = f"roadmap:rate:{id(self)}:{key}"
+                redis_key = f"roadmap:rate:{self.namespace}:{key}"
                 count = int(self._redis.incr(redis_key))
                 if count == 1:
                     self._redis.expire(redis_key, self.window_seconds)
@@ -41,8 +46,8 @@ class RateLimiter:
         return True
 
 
-login_limiter = RateLimiter(limit=10, window_seconds=60)
-expensive_limiter = RateLimiter(limit=30, window_seconds=60)
+login_limiter = RateLimiter(limit=10, window_seconds=60, namespace="login")
+expensive_limiter = RateLimiter(limit=30, window_seconds=60, namespace="expensive")
 
 
 def enforce_rate_limit(request: Request, limiter: RateLimiter) -> None:

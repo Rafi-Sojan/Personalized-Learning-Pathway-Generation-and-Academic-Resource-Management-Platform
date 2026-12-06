@@ -1,21 +1,21 @@
 # Repository Agent Guidance
 
-**Document type:** Cross-model engineering instructions  
-**Version:** 1.0  
-**Last reviewed:** 2026-11-05  
+**Document type:** Cross-model engineering instructions\
+**Version:** 1.1\
+**Last reviewed:** 2026-12-06\
 **Applies to:** All automated and human contributors working in this repository
 
 ## 1. Purpose and authority
 
-This file gives repository-specific instructions to coding agents. Read it together with [`context.md`](context.md) for the project facts and [`plan.md`](plan.md) for outstanding work. The detailed acceptance status is maintained in [`docs/remaining-targets.md`](docs/remaining-targets.md).
+This file gives repository-specific instructions to coding agents. Read it together with [`CONTEXT.md`](CONTEXT.md) for the project facts and [`PLAN.md`](PLAN.md) for outstanding work. The detailed acceptance status is maintained in [`docs/remaining-targets.md`](../docs/remaining-targets.md). Open this file explicitly at the start of a new model session if your tool only discovers agent instructions at the repository root.
 
-Follow instructions in this order: system and safety requirements, the current user's explicit request, this repository guidance, then applicable project specifications. A project document does not grant permission to take an action that the user has not authorized.
+Follow the system and developer instructions and the current user's request. Apply this repository guidance and the applicable project specifications within that scope. Use the plan as a handoff for future work that the user authorizes.
 
 ## 2. Start-of-task procedure
 
-1. Read this file, `context.md`, and the relevant sections of `plan.md`.
+1. Read this file, `CONTEXT.md`, and the relevant sections of `PLAN.md`.
 2. Inspect `git status` and the files related to the request before editing. The working tree may contain ongoing work from earlier sessions.
-3. Read the controlling domain document before changing security, privacy, API, database, RVCE catalog, learning-quality, accessibility, or release behavior. The document index is in [`README.md`](README.md) and [`docs/document-control.md`](docs/document-control.md).
+3. Read the controlling domain document before changing security, privacy, API, database, RVCE catalog, learning-quality, accessibility, or release behavior. The document index is in [`README.md`](../README.md) and [`docs/document-control.md`](../docs/document-control.md).
 4. Identify exact files and boundaries for the task. If multiple agents are used, assign non-overlapping file ownership and integrate their changes deliberately.
 5. Update the applicable formal document when behavior, a decision, a target status, or acceptance evidence changes.
 6. In the handoff, list changed files, decisions, checks actually run and their results, unverified behavior, and the next actionable step.
@@ -45,7 +45,7 @@ Do not reset, clean, overwrite, or mass-format unrelated files. Do not commit un
 
 ### Documentation and comments
 
-- Follow [`docs/code-commenting-standard.md`](docs/code-commenting-standard.md). Python functions use docstrings; exported and non-trivial TypeScript functions use JSDoc; public C++ APIs use Doxygen-compatible comments.
+- Follow [`docs/code-commenting-standard.md`](../docs/code-commenting-standard.md). Python functions use docstrings, exported and non-trivial TypeScript functions use JSDoc, and public C++ APIs use Doxygen-compatible comments.
 - Comments explain purpose, constraints, side effects, ownership, provenance, security behavior, and non-obvious decisions. Update comments when behavior changes.
 - Keep API documentation, database migrations, requirements traceability, and acceptance records aligned with code changes.
 
@@ -60,8 +60,10 @@ Do not reset, clean, overwrite, or mass-format unrelated files. Do not commit un
 ### Dependencies and verification
 
 - Use `npm ci` for the frontend so the lockfile remains authoritative. Change dependencies only when the task requires it and record the reason.
-- The documented local commands are in [`README.md`](README.md), [`docs/operations.md`](docs/operations.md), and [`docs/testing.md`](docs/testing.md). Frontend scripts are declared in `frontend/package.json`.
+- The documented local commands are in [`README.md`](../README.md), [`docs/operations.md`](../docs/operations.md), and [`docs/testing.md`](../docs/testing.md). Verify the active local Python, Node, and npm versions with [`scripts/check_environment.py`](../scripts/check_environment.py) when setting up a verification run. Frontend scripts are declared in [`frontend/package.json`](../frontend/package.json).
 - Use focused validation that matches the change and the user's requested scope. Never state that a test, audit, build, migration, or acceptance check passed unless it was actually run and its result was observed.
+- Use disposable databases, services, and storage for local integration checks unless the task names an existing environment. Verify the intended database and back it up before migrating persisted data. Record the source revision and image digests associated with candidate evidence.
+- Keep local development, hosted CI, and staging results tied to the environment and artifact that produced them. Use the full image findings in the [security audit](../docs/security-audit.md) when documenting residual risk.
 - External RVCE, legal/privacy, independent security, accessibility, staging, or release-owner approval cannot be replaced by local tests or model review.
 
 ## 5. Multi-model collaboration
@@ -70,6 +72,6 @@ Do not reset, clean, overwrite, or mass-format unrelated files. Do not commit un
 - Avoid concurrent edits to the same file. If two tasks must touch a shared contract, have one owner integrate the change after both proposals are reviewed.
 - Treat another model's output as a proposal until its code, assumptions, and evidence are checked against this repository.
 - Before applying a patch from another model, reread the current file and diff; do not apply a stale patch over newer user work.
-- Keep decisions and durable findings in `context.md`, `plan.md`, or the relevant controlled document rather than relying on chat history.
+- Keep decisions and durable findings in `CONTEXT.md`, `PLAN.md`, or the relevant controlled document rather than relying on chat history.
 - A complete handoff states: objective and status; files changed; important decisions; commands/checks and observed results; remaining uncertainty; and the next action.
 

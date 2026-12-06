@@ -1,9 +1,9 @@
 # API Specification
 
 **Document ID:** ILR-API-001
-**Version:** 3.1
+**Version:** 3.8
 **Status:** Implementation-complete development baseline
-**Last reviewed:** 2026-11-10
+**Last reviewed:** 2026-12-06
 
 ## 1. Contract conventions
 
@@ -28,8 +28,8 @@ Successful responses use the route-specific JSON schema. Validation and authoriz
 | GET | `/concepts?course_id={id}&syllabus_only={bool}` | Yes | List owned concepts, hierarchy, review state, and prerequisites; syllabus-only output omits rejected current topics |
 | POST | `/syllabus/analyze` | Yes | Extract bounded topic names, unit/page metadata, and an optional reviewable course-planning profile |
 | GET | `/syllabus/sources?course_id={id}` | Yes | List stored syllabus PDF copies for an owned course |
-| POST | `/syllabus/sources/upload?course_id={id}` | Yes, multipart | Store a private syllabus PDF copy |
-| POST | `/syllabus/sources/{id}/process` | Yes | Extract bounded text from a stored syllabus PDF |
+| POST | `/syllabus/sources/upload?course_id={id}` | Yes, multipart | Store a private syllabus PDF copy; remove its private object if metadata persistence fails |
+| POST | `/syllabus/sources/{id}/process` | Yes | Extract complete bounded text from a stored syllabus PDF; fail processing rather than create a truncated source |
 | POST | `/syllabus/sources/{id}/generate-map` | Yes | Create or reuse pending-review concepts with syllabus-version, hierarchy, unit, and source-page provenance; reject a multi-course source that lacks the selected course code |
 | GET | `/syllabus/profile?course_id={id}` | Yes | Read the newest extracted course-planning profile, issues, review state, and notes |
 | POST | `/syllabus/profile/{version_id}/review` | Yes | Verify, reject, or return a profile to review with bounded course-type, hour, and unit-scope corrections |
@@ -49,15 +49,17 @@ Successful responses use the route-specific JSON schema. Validation and authoriz
 | POST | `/quizzes/{concept_id}/attempts` | Yes | Submit a quiz attempt; retained for API compatibility |
 | GET | `/rankings` | Yes | Read the authenticated learner's private aggregate mastery points without exposing other learners |
 | GET | `/rankings/concepts` | Yes | Rank owned concepts using native scoring when configured |
-| GET | `/metrics` | Optional bearer token | Prometheus-compatible request/status counters; set `METRICS_AUTH_TOKEN` and restrict deployment access |
+| GET | `/metrics` | Optional bearer token; required in production | Prometheus-compatible request/status counters; set a distinct `METRICS_AUTH_TOKEN` and restrict deployment access |
 | GET | `/exams/questions` | Yes | Search course question records by year, prompt, topic, assessment type, and format |
-| POST | `/exams/questions/{id}/review?status=...` | Yes | Verify, reject, or return an imported question to review; optionally set a verified `concept_id` or use `clear_concept=true` |
+| POST | `/exams/questions/{id}/review?status=...` | Yes | Record the decision and return the question. The optional JSON body corrects extracted fields. Query parameters still support assessment, format, difficulty, and mapping review. |
 | POST | `/exams/questions` | Instructor/admin | Create one historical exam question record |
 | POST | `/exams/import` | Yes, owned course | Import numbered text with structural section/assessment detection, course-code validation, and versioned reviewable matcher evidence |
 | POST | `/concepts/{id}/prerequisites/{id}/review?status=...` | Yes | Review an explicit syllabus prerequisite suggestion with cycle validation |
-| POST | `/exams/import-pdf?course_id={id}` | Yes, multipart, owned course | Retain one source PDF, exclude scheme/solution pages, parse structural assessment metadata, and validate any printed course code |
+| POST | `/exams/import-pdf?course_id={id}` | Yes, multipart, owned course | Retain the source PDF and return pending-review questions. Bounded positional extraction can recover detached table labels. When OCR is enabled, low-text pages in a mixed packet are recognized and parsed with their original PDF page numbers. The route excludes identified solution pages, checks printed course codes, returns `413` for combined extraction overflow, and returns `503` if the required OCR runtime fails. |
+| GET | `/exams/papers?course_id={id}` | Yes, owned course | List retained PDF IDs, filenames, paper names, and exam years for the course |
 | GET | `/exams/papers/{resource_id}` | Yes, owned course | View a retained source paper PDF |
-| GET | `/exams/frequency?course_id={id}` | Yes, owned course | Summarize verified current-syllabus-mapped main-question counts with source references; report unmapped main and quiz totals separately |
+| POST | `/exams/papers/{resource_id}/questions` | Yes, owned course | Transcribe a missing printed row on an existing source page and return it as pending review |
+| GET | `/exams/frequency?course_id={id}` | Yes, owned course | Summarize verified current-syllabus-mapped main-question counts with source references; accepts the same year, text, topic, assessment, and format filters as the archive, and reports unmapped main and quiz totals separately |
 | GET | `/exams/rankings` | Yes | Rank concepts using verified historical-question frequency and any human-rated difficulty |
 | GET/POST | `/admin/users` | Admin | List or create users with server-side roles |
 | GET | `/admin/processing` | Admin | Read bounded document-worker queue counts and oldest active job |
@@ -83,7 +85,7 @@ The authenticated user ID is obtained from the verified token and applied server
 
 ## 4. Resource processing contract
 
-Upload requests must identify a PDF and remain below the configured size limit. The server generates the storage filename, records a checksum, and writes extracted text to private processed storage. Processing moves through `uploaded`, `queued`, `processing`, `retryable`, `processed`, or terminal `failed` states. The worker applies the configured attempt, delay, page, extracted-text, and lease-timeout limits; stale `processing` leases are recovered before the next polling cycle. `MAX_PDF_PAGES` defaults to 200 to cover the inventoried 126- and 152-page first-year syllabus books while retaining a finite processing boundary. Manual processing requests reset the retry state. Local background tasks remain available for development.
+Upload requests must identify a PDF and remain below the configured size limit. The server generates the storage filename, records a checksum, and writes extracted text to private processed storage. If metadata persistence fails after an object write, the object is deleted. Processing moves through `uploaded`, `queued`, `processing`, `retryable`, `processed`, or terminal `failed` states. The worker applies the configured attempt, delay, page, extracted-text, and lease-timeout limits; it rejects an oversized digital/OCR result instead of creating a partial processed source. Stale `processing` leases are recovered before the next polling cycle. `MAX_PDF_PAGES` defaults to 200 to cover the inventoried 126- and 152-page first-year syllabus books while retaining a finite processing boundary. Manual processing requests reset the retry state. Local background tasks remain available for development.
 
 Syllabus copies use the private PDF lifecycle and are labeled `syllabus_pdf`. Extracted text retains page markers. Versioned records preserve source wording, normalized text, page, confidence, source resource, hierarchy, and review state. Every newly extracted record begins pending review. Labeled outcomes, labs, assessment policy, rubrics, references, and course metadata remain facts or non-topic content and do not become concept nodes. Combined scheme documents are scoped to the selected course code. Prerequisite suggestions are created only from explicit supported language and exact topic matches; they remain proposed until accepted, and acceptance checks for cycles.
 
@@ -115,11 +117,15 @@ Responses persist `algorithm_version=rvce-activity-roadmap-v3` and contain plan 
 
 Existing plans retain their stored algorithm version.
 
-Historical-paper PDFs are retained as private `historical_exam_pdf` resources. The uploader supplies fallback assessment type, question format, and Part A quiz treatment. Strong printed CIE/SEE and Part headings override those fallbacks, while prompt wording is never used to infer assessment identity. Scheme, solution, answer-key, and model-answer page ranges are excluded. Imported question rows retain page, printed number, subpart, and marks where recognized and remain pending review. A printed course code that does not match the selected course causes a `422` response. Concept suggestions consider only verified concepts in the current syllabus version and are withheld when weak or ambiguous. Responses add `mapping_metadata`: decision status, matcher version, score margin, explanation, and bounded ranked candidates. `mapping_confidence` is a relevance score and may be present for an abstained row; it is not an approval or calibrated probability. Only verified, mapped main questions contribute to topic frequency and roadmap evidence. See `docs/syllabus-and-paper-ingestion.md` for workflow details and known extraction limits.
+Historical-paper PDFs are retained as private `historical_exam_pdf` resources. The uploader supplies fallback assessment type, question format, and Part A quiz treatment. Strong printed CIE/SEE and Part headings override those fallbacks, while prompt wording is never used to infer assessment identity. Solution-page headings, repeated page decoration, and repeated same-Part continuation headings are excluded from prompts. A cross-page prompt retains the page and assessment observed when its number began. Imported question rows retain page, printed number, subpart, and marks where recognized and remain pending review. Digital or OCR text that exceeds the configured limit returns `413` before a source object or question row is committed. A printed course code that does not match the selected course causes a `422` response. Concept suggestions consider only verified concepts in the current syllabus version and are withheld when weak or ambiguous. Responses add `mapping_metadata`: decision status, matcher version, score margin, explanation, and bounded ranked candidates. `mapping_confidence` is a relevance score and may be present for an abstained row; it is not an approval or calibrated probability. Only verified, mapped main questions contribute to topic frequency and roadmap evidence. See `docs/syllabus-and-paper-ingestion.md` for workflow details and known extraction limits.
 
-`GET /exams/frequency` returns `question_count`, `main_question_count`, `mapped_main_question_count`, `unmapped_main_question_count`, and `quiz_count` for the active filters. Each topic entry includes its concept ID/name, total and per-year counts, last-seen year, repeated-prompt count, documented marks, and supporting question/source coordinates. Unmapped verified rows are reported in the aggregate but never emitted as a synthetic topic. The question review endpoint accepts either `concept_id=<verified-current-syllabus-concept>` or `clear_concept=true`; a manual assignment records confidence `1.0` and `human-review` metadata.
+`GET /exams/frequency` accepts the same optional `year_from`, `year_to`, `search`, `topic`, `assessment_type`, and `question_format` filters as `GET /exams/questions`. It returns `question_count`, `main_question_count`, `mapped_main_question_count`, `unmapped_main_question_count`, and `quiz_count` for that exact filtered evidence set. Each topic entry includes its concept ID/name, total and per-year counts, last-seen year, repeated-prompt count, documented marks, and supporting question/source coordinates. Unmapped verified rows are reported in the aggregate but never emitted as a synthetic topic. The question review endpoint accepts either `concept_id=<verified-current-syllabus-concept>` or `clear_concept=true`; a manual assignment records confidence `1.0` and `human-review` metadata.
+
+The retained-paper list returns `id`, `title`, `source`, and `exam_year`. The source-question request requires `prompt`, one-based integer `source_page`, `question_number`, `question_kind`, and `assessment_type`. It accepts optional `paper_part`, `subpart`, and `marks`. The API inherits the subject, paper name, and year from the existing import. It returns `404` for an inaccessible paper, `422` for an invalid row or unreadable or out-of-range PDF page, and `409` when the same page, Part, number, and subpart already exist in that paper. The response is `201` with `review_status: "pending_review"`. Verification also checks for a conflicting verified location in the same retained paper.
 
 If a PDF import fails or contains only duplicate questions, the newly written object and uncommitted resource row are removed. Account exports include source-backed syllabus records, historical questions and their matcher evidence, study-plan algorithm versions, plan items/revisions, mappings, and audit events. Account deletion removes those records in foreign-key-safe order, anonymizes any surviving review references to the deleted user, invalidates user caches, and then removes owned private objects.
+
+Question review accepts a flat optional JSON body with `prompt`, `paper_part`, `question_kind`, `question_number`, `subpart`, `marks`, `source_page`, or `difficulty`. Omitted fields retain their current values. Explicit `null` clears optional fields. Part labels are A–D, evidence types are `quiz` and `main`, marks range from 0 to 1000, and difficulty ranges from 1 to 5. A changed page must fall within the retained PDF. The original source resource remains attached. A prompt change clears its previous mapping unless that review explicitly chooses a verified concept. The response is the updated question, and the audit event records the actor, decision, and changed field names.
 ## 5. Compatibility policy
 
 Breaking changes to paths, authentication, required fields, response meanings, or ownership behavior require a versioned API change or migration notice. New optional fields should be additive. Route tests must be updated with every contract change.

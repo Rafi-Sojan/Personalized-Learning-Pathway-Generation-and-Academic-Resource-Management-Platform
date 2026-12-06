@@ -44,6 +44,17 @@
   },
   {
     "concept_matching": {
+      "prompt": "Compare distance vector routing and link state routing.",
+      "concepts": [
+        {"id": "distance-vector", "name": "Distance Vector Routing"},
+        {"id": "link-state", "name": "Link State Routing"}
+      ],
+      "expected": null,
+      "expected_status": "ambiguous"
+    }
+  },
+  {
+    "concept_matching": {
       "prompt": "Explain the CNN architecture and feature maps.",
       "concepts": [
         {"id": "cnn", "name": "Convolutional Neural Networks"},

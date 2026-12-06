@@ -4,6 +4,7 @@ from uuid import uuid4
 
 from fastapi.testclient import TestClient
 
+from app.api.v1 import syllabus
 from app.main import app
 
 
@@ -64,3 +65,44 @@ def test_personal_subject_rejects_an_unsupported_branch_scheme() -> None:
     })
     assert response.status_code == 422
     assert "not catalogued" in response.json()["detail"]
+
+
+def test_syllabus_upload_removes_private_object_when_database_record_creation_fails(monkeypatch) -> None:
+    """Avoid leaving an inaccessible syllabus PDF when its database transaction fails."""
+    headers = _learner_headers()
+    course = client.post(
+        "/api/v1/courses",
+        headers=headers,
+        json={"program_code": "AI", "scheme_year": 2022, "semester": 5, "code": "AI253IA", "title": "Deep Learning"},
+    )
+    assert course.status_code == 201
+    operations: list[tuple[str, str]] = []
+
+    class FailingStorage:
+        """Record object writes and cleanup without touching test storage."""
+
+        def put_bytes(self, key, _data, content_type):
+            """Record a successful object-store write."""
+            assert content_type == "application/pdf"
+            operations.append(("put", key))
+
+        def delete(self, key):
+            """Record object-store cleanup after the database-side failure."""
+            operations.append(("delete", key))
+
+    def fail_resource_creation(**_kwargs):
+        """Simulate a database-side failure after the private object is stored."""
+        raise RuntimeError("synthetic record failure")
+
+    monkeypatch.setattr(syllabus, "storage", FailingStorage())
+    monkeypatch.setattr(syllabus, "ResourceModel", fail_resource_creation)
+    failing_client = TestClient(app, raise_server_exceptions=False)
+    response = failing_client.post(
+        "/api/v1/syllabus/sources/upload",
+        headers=headers,
+        params={"course_id": course.json()["id"]},
+        files={"file": ("AI253IA-syllabus.pdf", b"%PDF-1.4\n% cleanup fixture", "application/pdf")},
+    )
+    assert response.status_code == 500
+    assert [operation for operation, _key in operations] == ["put", "delete"]
+    assert operations[0][1] == operations[1][1]

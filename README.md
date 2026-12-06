@@ -2,8 +2,8 @@
 
 **Project document:** ILR-DOC-001
 **Release status:** Development baseline verified locally; release acceptance open
-**Documentation version:** 3.1
-**Last reviewed:** 2026-11-10
+**Documentation version:** 3.7
+**Last reviewed:** 2026-11-25
 
 Intelligent Learning Roadmap is an RVCE-focused platform that turns stored syllabus copies into source-aware concept maps and study roadmaps, and identifies topic frequency in historical question papers. It combines a web dashboard, a typed API, explainable learning utilities, and a native scoring engine.
 
@@ -21,7 +21,7 @@ This repository provides an implementation-complete development baseline for an 
 - Typed activities for theory, numerical, programming, theory/lab, project, CAD, language, objective-HSS, and health-practice courses, with source unit order and accepted prerequisites enforced as hard constraints.
 - Dated roadmap generation that splits full concept estimates across bounded daily study segments and balances explicitly selected same-scope semester courses.
 - Stored syllabus PDFs processed into course concepts and roadmap inputs.
-- Page-aware past-paper parsing that excludes answer schemes and reports verified topic frequency by subject and year, including repeated prompts.
+- Page-aware past-paper parsing that excludes answer schemes, fails closed on oversized extraction, preserves question-start provenance across page breaks, and reports verified topic frequency by subject and year, including repeated prompts.
 - Versioned syllabus extraction with source document/page provenance, confidence, review state, and separate outcome/lab/assessment-policy facts.
 - Reviewable historical-paper questions with explicit assessment metadata, source-page references, marks where printed, manual concept correction, and verified-only frequency evidence.
 - Explicit syllabus prerequisite suggestions that require approval and cycle validation before they affect roadmap ordering.
@@ -52,7 +52,7 @@ This repository provides an implementation-complete development baseline for an 
 
 ## 4. Prerequisites
 
-- Python 3.11 or newer
+- CPython 3.11 or newer (use the official Windows CPython build on Windows; MSYS2/Cygwin Python is unsupported because the pinned binary dependencies do not publish compatible wheels)
 - Node.js 24.22.1 or newer and npm 11.21.1 or newer
 - A C++17 compiler for the scoring engine
 - CMake 3.20 or newer for the native build
@@ -67,10 +67,13 @@ python -m venv .venv
 .venv\\Scripts\\Activate.ps1
 # macOS/Linux
 source .venv/bin/activate
+python scripts/check_environment.py
 python -m pip install -r backend/requirements.txt -r ml/requirements.txt
 # Optional OCR and S3-compatible storage dependencies:
 python -m pip install -r backend/requirements-ocr.txt -r backend/requirements-storage.txt
 ```
+
+Before reproducing the complete release gates, run `make release-environment`. It is read-only and checks for a supported CPython runtime, the Node/npm versions declared in `frontend/package.json`, and a reachable Docker daemon. It intentionally fails rather than silently skipping service, DAST, restore, or browser-toolchain gates.
 
 Start the API from the repository root:
 
@@ -153,11 +156,15 @@ python scripts/verify_release.py
 python scripts/load_test.py --url http://localhost:8000/health/ready --requests 100 --workers 10
 ```
 
-The 2026-11-07 learning-engine v2 baseline recorded 55 passing Python tests and one skipped service-container integration test, passing Ruff and mypy checks, and the earlier matcher and parser results documented in `docs/testing.md`. The 2026-11-10 course-aware roadmap change passed Python bytecode compilation, the controlled release invariant checker, and the TypeScript/Vite production build with 20 JavaScript assets inside the bundle budget. Its expanded Python/API suite and migration `0014` lifecycle are checked by CI; they were not executed locally because this workstation's available MSYS Python cannot install the pinned binary dependencies. Do not report those pending checks as passed until a compatible Python 3.12 environment or the workflow records them. Migration `0014_course_aware_roadmaps` must be applied before running the updated API. The prior synthetic matcher scores remain regression evidence, not RVCE academic validation.
+The local CPython 3.12 verification includes the backend and ML suite, lint and type checks, and SQLite migration checks through `0015_exam_source_identity`. Install dependencies and run `alembic -c backend/alembic.ini upgrade head` before starting the updated API on an existing database. See `docs/testing.md` for verification scope and `docs/remaining-targets.md` for outstanding service and academic checks.
 
 RVCE course extraction reads the source PDFs in place, verifies their SHA-256 fingerprints, and writes pending-review candidates plus conflicts under `database/`. Set `RVCE_SYLLABUS_DIR` to the supplied syllabus directory and run `make extract-rvce` to regenerate and validate the files. After the backend is running and an administrator is logged in, submit candidates with `python scripts/import_rvce_candidates.py --token <admin-token>`. Imported candidates stay hidden from learners until an administrator approves them. First-year candidates are labeled `BE-UNMAPPED` and remain unavailable for branch enrollment until reviewed.
 
 The same operations are available through the root `Makefile` where the required tools are installed.
+
+Authorized academic reviewers can generate private, source-linked catalog and course-evidence worksheets using `scripts/export_rvce_review_packet.py` and `scripts/export_academic_review_packet.py`. Each export requires a new directory: existing exporter-owned worksheets and manifests are never overwritten. The formal decision boundary, token handling, sampling, and evidence procedure are in `docs/academic-review-protocol.md`; generated packets remain ignored and do not approve any record by themselves.
+
+For a named staging or release candidate, use `docs/staging-release-evidence.md` as the private evidence record alongside `docs/release-acceptance.md`. It lists the required deployment, worker/OCR, monitoring, load, backup/restore, DAST, scan, access-control, accessibility, privacy, and academic-quality artifacts. All repository-controlled container base, service, and DAST references are versioned digest pins; refresh them only through the documented scan/SBOM/runtime review.
 
 ## 7. API overview
 
@@ -205,6 +212,8 @@ The API is mounted under `/api/v1`:
 ## 8. Configuration
 
 Copy `.env.example` to `.env` when local overrides are required. The most relevant settings are `FRONTEND_ORIGIN`, `API_PREFIX`, `DATABASE_URL`, `REDIS_URL`, and `SECRET_KEY`. `MAX_PDF_PAGES` defaults to 200 so the inventoried 126- and 152-page first-year syllabus books remain processable while document work stays bounded by page, upload-size, and extracted-text limits. The current development repository does not require a database or Redis connection. Production-style storage is enabled with `STORAGE_BACKEND=s3`, `STORAGE_BUCKET`, and the related object-storage settings.
+
+`ENVIRONMENT=production` is fail-closed: it requires distinct non-placeholder secrets without accidental surrounding whitespace, an installed PostgreSQL driver URL targeting a named database, an exact HTTPS browser origin without credentials, path, query, or fragment, and no bootstrap-administrator values. The Compose backend and worker both receive `FRONTEND_ORIGIN` and `METRICS_AUTH_TOKEN`, so the same production validation applies to both processes. The frontend build uses `VITE_API_URL`; its Nginx CSP uses the separate, space-delimited origin-only `API_CONNECT_SRC` value. Set them together for the approved API deployment origin (for example, API URL `https://api.example/api/v1` and CSP source `https://api.example`). `.env.example` is for development only; use a deployment secret manager for production values.
 
 ## 9. Controlled documentation
 

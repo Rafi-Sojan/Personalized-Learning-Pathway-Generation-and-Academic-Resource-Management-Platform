@@ -1,0 +1,32 @@
+# System Design
+
+**Handoff reference · Version 1.0 · 2026-12-06**
+
+## Subject and syllabus flow
+
+1. A learner enrolls in a verified catalog subject or creates a private workspace using a supported branch, scheme, and semester. Private workspaces and published RVCE course identities have distinct provenance.
+2. An authenticated owner uploads a syllabus PDF. The API validates the upload, stores it privately with a checksum, and records processing state. In worker mode, the document worker claims durable queued work, checks the checksum, and extracts bounded page-tagged text. The optional OCR runtime handles supported image pages.
+3. Map generation creates versioned pending syllabus records with unit, topic hierarchy, physical page, and source references. It also extracts a separate workload profile. After review, verified topics from the current version are eligible for evidence-based mapping and new roadmaps. An available workload profile requires verification before it controls a persisted plan. [Ingestion specification](../docs/syllabus-and-paper-ingestion.md)
+
+## Historical questions and frequency
+
+1. The paper importer parses digital text, positional layout, and optional selective OCR within the configured limits. It records printed Part, number, subpart, page, and marks when available. Part A is quiz material and Part B is main-question material when established by the source or uploader.
+2. The v4 matcher proposes verified current-syllabus topics and records ranked evidence. It abstains when the evidence is weak, the margin is too small, or distinct competing exact topics are present. Imported rows begin in `pending_review`. Reviewers can correct fields and transcribe a missing printed row against its retained source. Migration `0015_exam_source_identity` preserves the original import fingerprint during corrections.
+3. Frequency applies the same year, text, topic, assessment, and format filters as the archive. Verified mapped main questions contribute to per-topic counts. Verified unmapped main questions appear in a separate total. Pending and rejected rows contribute zero frequency evidence. [Evaluation record](../docs/evaluation.md) [API specification](../docs/api-specification.md)
+
+## Roadmap rules
+
+- Course plans use one owned subject. Semester plans use explicitly selected owned subjects in the same program, scheme, and semester.
+- Printed unit order and accepted prerequisites constrain scheduling. Reviewed historical evidence and learner mastery can change priority within the eligible unit. Verified CIE-only scope excludes those units from SEE coverage and revision.
+- The scheduler checks capacity before persistence and emits typed sessions. Completion can update mastery, which informs a subsequent plan. [Roadmap API contract](../docs/api-specification.md#42-roadmap-generation-contract)
+
+## Failure and recovery behavior
+
+| Condition | Behavior |
+|---|---|
+| Extraction exceeds a bound or OCR fails | The operation surfaces an error. Paper import validates extraction before storing the source and rows. |
+| A paper import adds no new rows or persistence fails | The transaction rolls back and the uncommitted private object is removed. |
+| A document-processing attempt fails or its lease expires | Durable state records a retryable or terminal failure according to the configured attempt limit. |
+| A persistent database needs schema changes | Use the Alembic history and a verified backup for the intended database. The current repository head is `0015_exam_source_identity`. |
+
+[Document processing service](../backend/app/services/document_processing.py) [Database design](../docs/database-design.md) [Operations runbook](../docs/operations.md)

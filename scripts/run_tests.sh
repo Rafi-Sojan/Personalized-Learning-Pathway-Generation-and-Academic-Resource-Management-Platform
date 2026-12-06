@@ -1,3 +1,4 @@
 #!/usr/bin/env bash
 set -euo pipefail
-pytest backend/tests ml/tests tests
+python scripts/check_environment.py
+python -m pytest backend/tests ml/tests tests

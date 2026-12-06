@@ -14,7 +14,7 @@ jobs:
     timeout-minutes: 20
     services:
       postgres:
-        image: postgres:16-alpine
+        image: postgres:16.16-alpine3.24@sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d
         env:
           POSTGRES_DB: learning
           POSTGRES_USER: learning
@@ -38,14 +38,22 @@ jobs:
         env:
           DATABASE_URL: postgresql+psycopg://learning:backup-ci-password@localhost:5432/learning
         run: alembic -c backend/alembic.ini upgrade head
+      - name: Seed backup integrity sentinel
+        env:
+          PGPASSWORD: backup-ci-password
+        run: >-
+          psql -h localhost -U learning -d learning -v ON_ERROR_STOP=1
+          -c "INSERT INTO users (id, email, name, password_hash, role, token_version, created_at) VALUES
+          ('00000000-0000-0000-0000-000000000001', 'backup-drill@example.invalid', 'Backup restore drill', 'not-a-login-hash', 'student', 0, CURRENT_TIMESTAMP)"
       - name: Create logical backup
         env:
           DATABASE_URL: postgresql+psycopg://learning:backup-ci-password@localhost:5432/learning
         run: python scripts/backup_database.py backups/learning-ci.dump
       - name: Restore into a fresh database
         env:
+          DATABASE_URL: postgresql+psycopg://learning:backup-ci-password@localhost:5432/learning_restore
           PGPASSWORD: backup-ci-password
         run: |
           psql -h localhost -U learning -d postgres -c 'CREATE DATABASE learning_restore'
-          pg_restore --dbname postgresql://learning@localhost:5432/learning_restore backups/learning-ci.dump
-          psql -h localhost -U learning -d learning_restore -c 'SELECT COUNT(*) FROM users'
+          printf '%s\n' learning_restore | python scripts/restore_database.py backups/learning-ci.dump
+          psql -h localhost -U learning -d learning_restore -At -c "SELECT COUNT(*) FROM users WHERE email = 'backup-drill@example.invalid'" | grep -qx '1'

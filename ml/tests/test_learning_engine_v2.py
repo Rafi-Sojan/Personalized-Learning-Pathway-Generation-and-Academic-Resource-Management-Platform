@@ -40,6 +40,33 @@ def test_matcher_expands_acronyms_and_abstains_on_multi_topic_question() -> None
     assert {item.concept_id for item in ambiguous.candidates[:2]} == {"cnn", "rnn"}
 
 
+def test_matcher_uses_printed_subphrase_without_overriding_distinct_topics() -> None:
+    """Prefer a precise phrase inside a qualified label and still abstain on an independent topic."""
+    matcher = ConceptMatcher([
+        ConceptDocument("general", "Curvature"),
+        ConceptDocument("radius", "Radius of curvature-Cartesian"),
+        ConceptDocument("series", "Taylor’s and Maclaurin’s series for a function of a single variable"),
+    ])
+    result = matcher.match("Find the radius of curvature at the given point.")
+    assert result.concept_id == "radius"
+    assert "exact phrase within syllabus label" in result.candidates[0].evidence
+    result = matcher.match("Find the radius of curvature and calculate Maclaurin series.")
+    assert result.status == "ambiguous"
+    assert result.concept_id is None
+
+
+def test_matcher_abstains_when_two_distinct_exact_topics_are_compared() -> None:
+    """Avoid incorrectly assigning a two-topic comparison to the slightly higher-scored topic."""
+    matcher = ConceptMatcher([
+        ConceptDocument("distance-vector", "Distance Vector Routing"),
+        ConceptDocument("link-state", "Link State Routing"),
+    ])
+    decision = matcher.match("Compare distance vector routing and link state routing.")
+    assert decision.status == "ambiguous"
+    assert decision.concept_id is None
+    assert "multiple distinct exact syllabus concepts" in decision.explanation
+
+
 def test_matcher_uses_parent_context_for_repeated_labels() -> None:
     """Separate same-named concepts when their printed parent context is present."""
     matcher = ConceptMatcher([
@@ -200,8 +227,9 @@ def test_dependency_order_is_stable_and_rejects_self_cycles() -> None:
         topological_order({"a": ["a"]})
 
 
-def test_plain_text_extraction_is_bounded(tmp_path) -> None:
-    """Apply the same character ceiling to offline text fixtures as to PDFs."""
+def test_plain_text_extraction_rejects_partial_output(tmp_path) -> None:
+    """Reject an oversized source so downstream mapping never uses a partial corpus."""
     source = tmp_path / "syllabus.txt"
     source.write_text("abcdefghij", encoding="utf-8")
-    assert extract_text(source, max_chars=5) == "abcde"
+    with pytest.raises(ValueError, match="character limit"):
+        extract_text(source, max_chars=5)

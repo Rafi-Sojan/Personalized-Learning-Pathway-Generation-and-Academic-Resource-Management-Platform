@@ -8,6 +8,14 @@ import type { Course, RoadmapItem } from '../types'
 
 const WEEKDAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday']
 
+/** Format a browser-local calendar date for date inputs without UTC day shifts. */
+function toLocalDateInputValue(value: Date) {
+  const year = value.getFullYear()
+  const month = String(value.getMonth() + 1).padStart(2, '0')
+  const day = String(value.getDate()).padStart(2, '0')
+  return `${year}-${month}-${day}`
+}
+
 /** Build a stable branch/scheme/semester key only for fully scoped subjects. */
 function courseScopeKey(course: Course) {
   if (!course.program_code || !course.scheme_year || !course.semester) return ''
@@ -22,8 +30,8 @@ function courseScopeLabel(course: Course) {
 /** Generate reviewed course or semester roadmaps and capture session-level mastery feedback. */
 export function StudyRoadmap() {
   const courses = useAsync(useCallback(() => getCourses(), []), [])
-  const today = new Date().toISOString().slice(0, 10)
-  const initialDate = new Date(Date.now() + 45 * 86400000).toISOString().slice(0, 10)
+  const today = toLocalDateInputValue(new Date())
+  const initialDate = toLocalDateInputValue(new Date(Date.now() + 45 * 86400000))
   const [scopeType, setScopeType] = useState<'course' | 'semester'>('course')
   const [courseId, setCourseId] = useState('')
   const [academicScope, setAcademicScope] = useState('')

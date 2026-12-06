@@ -143,6 +143,7 @@ CREATE TABLE IF NOT EXISTS historical_exam_questions (
   source TEXT NOT NULL,
   source_document TEXT NOT NULL DEFAULT '',
   source_resource_id TEXT REFERENCES academic_resources(id),
+  import_identity TEXT,
   exam_year INTEGER NOT NULL,
   prompt TEXT NOT NULL,
   concept_id TEXT REFERENCES concepts(id),
@@ -267,6 +268,7 @@ CREATE INDEX IF NOT EXISTS ix_historical_exam_questions_course_id ON historical_
 CREATE INDEX IF NOT EXISTS ix_historical_exam_questions_exam_year ON historical_exam_questions(exam_year);
 CREATE INDEX IF NOT EXISTS ix_historical_exam_questions_concept_id ON historical_exam_questions(concept_id);
 CREATE INDEX IF NOT EXISTS ix_historical_exam_questions_source_resource_id ON historical_exam_questions(source_resource_id);
+CREATE INDEX IF NOT EXISTS ix_historical_exam_questions_import_identity ON historical_exam_questions(import_identity);
 CREATE INDEX IF NOT EXISTS ix_historical_exam_questions_question_kind ON historical_exam_questions(question_kind);
 CREATE INDEX IF NOT EXISTS ix_historical_exam_questions_assessment_type ON historical_exam_questions(assessment_type);
 CREATE INDEX IF NOT EXISTS ix_historical_exam_questions_review_status ON historical_exam_questions(review_status);

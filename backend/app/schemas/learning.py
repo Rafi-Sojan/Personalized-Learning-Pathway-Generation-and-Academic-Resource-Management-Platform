@@ -60,6 +60,51 @@ class HistoricalExamImportRequest(BaseModel):
     part_a_is_quiz: bool = False
 
 
+class HistoricalExamQuestionCorrections(BaseModel):
+    """Describe reviewer edits with explicit null for fields that may be cleared."""
+
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+    prompt: str | None = Field(default=None, min_length=4, max_length=20000)
+    paper_part: Literal["A", "B", "C", "D"] | None = None
+    question_kind: Literal["quiz", "main"] | None = None
+    question_number: str | None = Field(default=None, min_length=1, max_length=32)
+    subpart: str | None = Field(default=None, min_length=1, max_length=32)
+    marks: float | None = Field(default=None, ge=0, le=1000)
+    source_page: int | None = Field(default=None, strict=True, ge=1)
+    difficulty: int | None = Field(default=None, strict=True, ge=1, le=5)
+
+    @field_validator("prompt", "question_kind")
+    @classmethod
+    def reject_empty_required_field(cls, value: str | None) -> str:
+        """Allow omission while rejecting an explicit null for required row fields."""
+        if value is None:
+            raise ValueError("Omit this field to keep its current value")
+        return value
+
+
+class HistoricalExamPaperResponse(BaseModel):
+    """Identify a retained exam paper using its import metadata."""
+
+    id: str
+    title: str
+    source: str
+    exam_year: int
+
+
+class HistoricalExamSourceQuestionCreate(BaseModel):
+    """Transcribe one missed question at a specific location in a retained PDF."""
+
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+    prompt: str = Field(min_length=4, max_length=20000)
+    source_page: int = Field(strict=True, ge=1)
+    paper_part: Literal["A", "B", "C", "D"] | None = None
+    question_number: str = Field(min_length=1, max_length=32)
+    subpart: str | None = Field(default=None, min_length=1, max_length=32)
+    question_kind: Literal["quiz", "main"]
+    marks: float | None = Field(default=None, ge=0, le=1000)
+    assessment_type: Literal["quiz", "test", "see", "assignment", "lab", "practice", "unknown"]
+
+
 class HistoricalExamQuestionResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     id: str
