@@ -1,4 +1,4 @@
-"""Process queued PDF resources.
+"""Process queued PDF resources and remove private objects from deleted accounts.
 
 Run once with ``python scripts/process_documents.py --once`` or continuously
 with ``python scripts/process_documents.py --loop``.
@@ -12,6 +12,7 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
 
 from sqlalchemy import or_, select
@@ -19,10 +20,12 @@ from sqlalchemy import or_, select
 from app.db.session import SessionLocal
 from app.models import Resource
 from app.services.document_processing import process_resource_by_id, recover_stale_resources
+from app.services.private_object_cleanup import drain_private_object_cleanup
 
 
 def process_once() -> int:
-    """Claim and process one eligible document or report that the queue is empty."""
+    """Drain a cleanup batch and return the number of documents processed in this poll."""
+    drain_private_object_cleanup()
     recover_stale_resources()
     db = SessionLocal()
     try:

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import sys
 from pathlib import Path
 
@@ -36,10 +37,14 @@ def main() -> int:
         try:
             name, raw_value = minimum.split("=", 1)
             threshold = float(raw_value)
+            if not math.isfinite(threshold):
+                raise ValueError("threshold must be finite")
         except ValueError as exc:
             raise SystemExit(f"Invalid --minimum value: {minimum}") from exc
         if name not in result:
             failures.append(f"unknown metric: {name}")
+        elif not math.isfinite(result[name]):
+            failures.append(f"{name} is not finite")
         elif result[name] < threshold:
             failures.append(f"{name}={result[name]:.4f} is below {threshold:.4f}")
     if failures:

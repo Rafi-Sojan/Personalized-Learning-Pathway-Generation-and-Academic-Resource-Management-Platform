@@ -1,6 +1,6 @@
 # Verification and Acceptance Checklist
 
-**Handoff reference · Version 1.6 · 2026-12-07**
+**Handoff reference · Version 1.7 · 2026-12-11**
 
 Checked items record evidence observed in the local development pass. Open items require evidence for the named candidate or an accountable owner. [Completion and acceptance register](../docs/remaining-targets.md)
 
@@ -8,7 +8,7 @@ Checked items record evidence observed in the local development pass. Open items
 
 Use the [PYQ Heaven archive](https://pyqheaven.in/) and [Stats](https://pyqheaven.in/stats) as functional references. Use the RVCE syllabus and paper copies as the source of subject, unit, topic, and question evidence.
 
-- [x] Measure the supplied MA211TC packet against the printed annotations. The latest parser matched 63 of 66 question identities and 32 of 66 printed marks, with zero wrong marks in this comparison. [Evaluation record](../docs/evaluation.md#63-mark-recovery-and-offline-matcher-comparison)
+- [x] Measure the supplied MA211TC packet against the printed annotations. The December 11 replay matched 63 of 66 identities and 34 of 66 printed marks. None of the assigned marks disagreed with the annotation. [Evaluation record](../docs/evaluation.md#610-repository-sweep-and-source-replay)
 - [x] Surface syllabus topic overflow before persisting an incomplete map or generating a roadmap from it. [Testing specification](../docs/testing.md#240-rvce-question-archive-pilot-added-2026-12-06)
 - [x] Reject metadata-only re-exports with identical serialized PDF pages. Verify that separate papers with repeated wording remain distinct and keep their sources. [Ingestion specification](../docs/syllabus-and-paper-ingestion.md#4-historical-question-paper-processing)
 - [x] Filter the archive and analytics by verified syllabus unit, year, and CIE or SEE. Both views use the same filter scope. [API specification](../docs/api-specification.md)
@@ -28,7 +28,7 @@ Use the [PYQ Heaven archive](https://pyqheaven.in/) and [Stats](https://pyqheave
 - [x] Retest source-page preservation and photographed recovery on all 561 PDFs, visually disposition all 19 remaining zero-row PDFs, and exercise the manual intake for the 14 genuine question papers. [Corrective replay](../docs/evaluation.md#67-corpus-review-and-corrective-replay)
 - [x] Transcribe all visible rows in the 14 earlier manual drafts and the additional `AI374TFB` scan. Verify the 180 pending rows and unchanged source bytes through the API, and rerun the full corpus with layout reconciliation. [Source review](../docs/evaluation.md#68-source-review-and-layout-reconciliation)
 - [x] Disposition the 45 previously empty OCR pages, recover exam text or transcribe the final unreadable question page, and retain undated sources with null years. Verify that the same photographed question is counted once when it appears in separate PDFs. [Photographed-page follow-up](../docs/evaluation.md#69-photographed-pages-and-undated-papers)
-- [ ] Compare the 174 remaining printed-location conflicts and partial OCR rows with their sources before approving question-frequency evidence. Confirm partial paper scope where the complete source is available. [Photographed-page follow-up](../docs/evaluation.md#69-photographed-pages-and-undated-papers)
+- [ ] Compare the remaining 168 repeated locations in 109 papers and partial OCR rows with the originals before approving frequency evidence. Confirm partial paper scope where the complete source is available. [Source replay](../docs/evaluation.md#610-repository-sweep-and-source-replay)
 - [x] 166 Python tests, Ruff, mypy, and the release verifier passed. The two service-dependent cases were exercised separately. [Testing specification](../docs/testing.md)
 - [x] The locked frontend build and 17 Chromium scenarios passed on Node `24.22.1` and npm `11.21.1`. [Testing specification](../docs/testing.md)
 - [x] Separate disposable checks exercised SQLite and PostgreSQL migrations through `0015_exam_source_identity`, the document worker, real OCR, Redis fallback and recovery, protected metrics, and checksum-verified restore. [Testing specification](../docs/testing.md)

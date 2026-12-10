@@ -104,6 +104,7 @@ REQUIRED_FILES = (
     "backend/migrations/versions/0015_exam_source_identity.py",
     "backend/migrations/versions/0016_exam_pdf_page_identity.py",
     "backend/migrations/versions/0017_nullable_exam_year.py",
+    "backend/migrations/versions/0018_private_object_cleanup.py",
     "backend/app/services/syllabus_service.py",
     "backend/tests/test_course_aware_roadmaps.py",
     "backend/tests/test_metrics_protection.py",
@@ -186,6 +187,8 @@ def verify_cpp_api_comments() -> tuple[int, list[str]]:
 
     entry_point = re.compile(r"^\s*int\s+main\s*\(")
     for source_file in (ROOT / "scoring-engine").rglob("*.cpp"):
+        if "CMakeFiles" in source_file.relative_to(ROOT / "scoring-engine").parts:
+            continue
         lines = source_file.read_text(encoding="utf-8").splitlines()
         for index, line in enumerate(lines):
             if entry_point.match(line):
@@ -261,6 +264,7 @@ def verify_backup_restore_invariants() -> list[str]:
         "sha256sum --check release-backup.dump.sha256",
         "pg_restore --list",
         "--exit-on-error",
+        "--single-transaction",
         "--no-owner",
         "backup-drill@example.invalid",
     )

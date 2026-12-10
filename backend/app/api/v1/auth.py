@@ -5,11 +5,11 @@ from sqlalchemy.orm import Session
 
 from app.core.security import create_access_token, get_current_user, hash_password, verify_password
 from app.db.session import get_db
-from app.infrastructure.cache import redis_cache
+from app.infrastructure.cache import invalidate_concept_lists, redis_cache
 from app.models import AuditEvent, Concept, ConceptPrerequisite, Course, HistoricalExamQuestion, QuizAttempt, Resource, ResourceConceptMapping, StudyPlan, StudyPlanItem, StudyPlanRevision, SyllabusRecord, SyllabusVersion, TopicProgress, User as UserModel
 from app.schemas.auth import DeleteAccountRequest, LoginRequest, LoginResponse, RegisterRequest, User
 from app.infrastructure.rate_limiter import enforce_rate_limit, login_limiter
-from app.services.storage import storage
+from app.services.private_object_cleanup import drain_private_object_cleanup, enqueue_private_objects
 from app.services.audit import record_event
 from fastapi import Request
 
@@ -102,9 +102,8 @@ def delete_account(payload: DeleteAccountRequest, current_user: UserModel = Depe
     user_id = current_user.id
     course_ids = [item.id for item in db.scalars(select(Course).where(Course.owner_id == current_user.id)).all()]
     concept_ids = [item.id for item in db.scalars(select(Concept).where(Concept.course_id.in_(course_ids))).all()] if course_ids else []
-    owned_resources = db.scalars(select(Resource).where(Resource.course_id.in_(course_ids))).all() if course_ids else []
-    owned_files = [(resource.storage_key, resource.processed_key, resource.id) for resource in owned_resources]
-    resource_ids = [item.id for item in owned_resources]
+    resource_ids = db.scalars(select(Resource.id).where(Resource.course_id.in_(course_ids))).all() if course_ids else []
+    cleanup_ids: list[str] = []
     plan_ids = [item.id for item in db.scalars(select(StudyPlan).where(StudyPlan.user_id == current_user.id)).all()]
     if plan_ids:
         db.execute(delete(StudyPlanItem).where(StudyPlanItem.plan_id.in_(plan_ids)))
@@ -127,7 +126,13 @@ def delete_account(payload: DeleteAccountRequest, current_user: UserModel = Depe
         db.execute(delete(ConceptPrerequisite).where(or_(ConceptPrerequisite.concept_id.in_(concept_ids), ConceptPrerequisite.prerequisite_id.in_(concept_ids))))
     if course_ids:
         db.execute(update(SyllabusVersion).where(SyllabusVersion.course_id.in_(course_ids)).values(source_resource_id=None))
-        db.execute(delete(Resource).where(Resource.course_id.in_(course_ids)))
+        deleted_resources = db.execute(delete(Resource).where(Resource.course_id.in_(course_ids)).returning(
+            Resource.id, Resource.storage_key, Resource.processed_key,
+        )).all()
+        cleanup_ids = enqueue_private_objects(db, (
+            key for resource_id, upload, extracted in deleted_resources
+            for key in (upload, extracted or f"processed/{resource_id}.txt") if key
+        ))
     if concept_ids:
         db.execute(delete(Concept).where(Concept.id.in_(concept_ids)))
     if course_ids:
@@ -138,9 +143,5 @@ def delete_account(payload: DeleteAccountRequest, current_user: UserModel = Depe
     db.delete(current_user)
     db.commit()
     redis_cache.delete(f"courses:{user_id}")
-    redis_cache.delete(f"concepts:{user_id}:all")
-    for course_id in course_ids:
-        redis_cache.delete(f"concepts:{user_id}:{course_id}")
-    for storage_key, processed_key, _resource_id in owned_files:
-        storage.delete(storage_key)
-        storage.delete(processed_key or f"processed/{_resource_id}.txt")
+    invalidate_concept_lists(user_id, *course_ids)
+    drain_private_object_cleanup(cleanup_ids)

@@ -1,21 +1,25 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react'
-import { Link, useSearchParams } from 'react-router-dom'
-import { getCourses } from '../services/courses'
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
+import { Link } from 'react-router-dom'
+import { useOwnedCourse } from '../hooks/useOwnedCourse'
 import { generateConceptMap, getSyllabusRecords, getSyllabusRoadmapProfile, getSyllabusSources, processSyllabusSource, reviewSyllabusRecord, reviewSyllabusRoadmapProfile, uploadSyllabusSource, type SyllabusRecord } from '../services/syllabus'
-import type { Course, Resource, RoadmapProfile, SyllabusRoadmapProfile } from '../types'
+import type { Resource, RoadmapProfile, SyllabusRoadmapProfile } from '../types'
 
 /** Store course syllabus copies, extract their topics, and create roadmap concepts. */
 export function SyllabusSources() {
-  const [searchParams, setSearchParams] = useSearchParams()
-  const requestedCourseId = searchParams.get('course_id') ?? ''
-  const [courses, setCourses] = useState<Course[]>([])
-  const [courseId, setCourseId] = useState('')
+  const selection = useOwnedCourse()
+  return <SyllabusWorkspace key={selection.courseId} {...selection} />
+}
+
+/** Keep documents, pending uploads, and review drafts bound to one subject. */
+function SyllabusWorkspace({ courses, courseId, selectCourse, courseError, loading }: ReturnType<typeof useOwnedCourse>) {
+  const requestSequence = useRef(0)
+  const fileInput = useRef<HTMLInputElement>(null)
   const [sources, setSources] = useState<Resource[]>([])
   const [records, setRecords] = useState<SyllabusRecord[]>([])
   const [roadmapProfile, setRoadmapProfile] = useState<SyllabusRoadmapProfile | null>(null)
   const [profileType, setProfileType] = useState('theory')
   const [profileHours, setProfileHours] = useState({ lecture: 0, tutorial: 0, practical: 0, experiential: 0 })
-  const [profileUnitHours, setProfileUnitHours] = useState<Record<string, number>>({})
+  const [profileUnitHours, setProfileUnitHours] = useState<Record<string, string>>({})
   const [profileScopes, setProfileScopes] = useState<Record<string, 'both' | 'cie_only' | 'see_only'>>({})
   const [profileNotes, setProfileNotes] = useState('')
   const [file, setFile] = useState<File | null>(null)
@@ -23,24 +27,9 @@ export function SyllabusSources() {
   const [message, setMessage] = useState('')
   const [error, setError] = useState('')
 
-  /** Load learner courses and honor a subject deep link when it belongs to the caller. */
-  useEffect(() => {
-    getCourses().then((items) => {
-      setCourses(items)
-      const nextCourseId = items.some((item) => item.id === requestedCourseId) ? requestedCourseId : items[0]?.id ?? ''
-      setCourseId(nextCourseId)
-      if (nextCourseId && nextCourseId !== requestedCourseId) setSearchParams({ course_id: nextCourseId }, { replace: true })
-    }).catch((reason) => setError(reason instanceof Error ? reason.message : 'Unable to load courses'))
-  }, [requestedCourseId, setSearchParams])
-
-  /** Change the active course and preserve it in the URL for direct navigation. */
-  function selectCourse(nextCourseId: string) {
-    setCourseId(nextCourseId)
-    setSearchParams(nextCourseId ? { course_id: nextCourseId } : {}, { replace: true })
-  }
-
   /** Refresh stored syllabus copies when the learner changes the course. */
   const refreshSources = useCallback(async () => {
+    const request = ++requestSequence.current
     if (!courseId) {
       setSources([])
       setRecords([])
@@ -50,6 +39,7 @@ export function SyllabusSources() {
     try {
       setError('')
       const [sourceItems, recordItems, profile] = await Promise.all([getSyllabusSources(courseId), getSyllabusRecords(courseId), getSyllabusRoadmapProfile(courseId)])
+      if (request !== requestSequence.current) return
       setSources(sourceItems)
       setRecords(recordItems)
       setRoadmapProfile(profile)
@@ -57,17 +47,20 @@ export function SyllabusSources() {
         const data = profile.profile as RoadmapProfile
         setProfileType(data.course_type)
         setProfileHours(data.modality_hours)
-        setProfileUnitHours(Object.fromEntries(data.units.map((unit) => [unit.label, unit.hours ?? 0])))
+        setProfileUnitHours({})
         setProfileScopes(Object.fromEntries(data.units.map((unit) => [unit.label, unit.assessment_scope])))
         setProfileNotes(profile.review_notes)
       }
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : 'Unable to load syllabus copies')
+      if (request === requestSequence.current) setError(reason instanceof Error ? reason.message : 'Unable to load syllabus copies')
     }
   }, [courseId])
 
   /** Keep the document list aligned with the selected course. */
-  useEffect(() => { void refreshSources() }, [refreshSources])
+  useEffect(() => {
+    void refreshSources()
+    return () => { requestSequence.current += 1 }
+  }, [refreshSources])
 
   /** Upload the selected PDF as an owned syllabus source for the active course. */
   async function upload(event: FormEvent<HTMLFormElement>) {
@@ -79,6 +72,7 @@ export function SyllabusSources() {
     try {
       await uploadSyllabusSource(courseId, file)
       setFile(null)
+      if (fileInput.current) fileInput.current.value = ''
       setMessage('Syllabus copy stored. Start extraction to read its topics.')
       await refreshSources()
     } catch (reason) {
@@ -146,11 +140,14 @@ export function SyllabusSources() {
         tutorial_hours: profileHours.tutorial,
         practical_hours: profileHours.practical,
         experiential_hours: profileHours.experiential,
-        unit_hours: profileUnitHours,
+        unit_hours: Object.fromEntries(Object.entries(profileUnitHours)
+          .filter(([, hours]) => hours !== '')
+          .map(([unit, hours]) => [unit, Number(hours)])),
         unit_assessment_scopes: profileScopes,
         review_notes: profileNotes,
       })
       setRoadmapProfile(updated)
+      setProfileUnitHours({})
       setMessage(status === 'verified' ? 'Course roadmap profile verified. Its reviewed workload and activity type can now control persisted plans.' : 'Course roadmap profile rejected. Correct and verify it before generating a persisted plan.')
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'Unable to review roadmap profile')
@@ -171,10 +168,11 @@ export function SyllabusSources() {
         <label>Subject<select required value={courseId} onChange={(event) => selectCourse(event.target.value)}>
           {courses.map((course) => <option key={course.id} value={course.id}>{course.code} · {course.title}{course.program_code && course.scheme_year && course.semester ? ` · ${course.program_code}/${course.scheme_year}/S${course.semester}` : ''}</option>)}
         </select></label>
-        <label>PDF copy<input required type="file" accept="application/pdf,.pdf" onChange={(event) => setFile(event.target.files?.[0] ?? null)} /></label>
+        <label>PDF copy<input ref={fileInput} disabled={busyId === 'upload'} required type="file" accept="application/pdf,.pdf" onChange={(event) => setFile(event.target.files?.[0] ?? null)} /></label>
         <button className="primary" type="submit" disabled={!courseId || !file || Boolean(busyId)}>{busyId === 'upload' ? 'Uploading…' : 'Store syllabus copy'}</button>
       </form>
-      {!courses.length && <p className="empty-state">Create a subject before uploading its syllabus. <Link to="/courses">Add a subject</Link></p>}
+      {loading && <p role="status">Loading subjects…</p>}
+      {!loading && !courseError && !courses.length && <p className="empty-state">Create a subject before uploading its syllabus. <Link to="/courses">Add a subject</Link></p>}
     </section>
     {profileData && <section className="panel roadmap-profile-panel">
       <div className="panel-heading"><div><span className="section-kicker">Reviewed planning contract</span><h2>Course roadmap profile</h2></div><span className={`scope-badge ${roadmapProfile?.status === 'verified' ? 'verified' : ''}`}>{roadmapProfile?.status.replace(/_/g, ' ')}</span></div>
@@ -189,7 +187,7 @@ export function SyllabusSources() {
         {(['lecture', 'tutorial', 'practical', 'experiential'] as const).map((modality) => <label key={modality}>{modality[0].toUpperCase() + modality.slice(1)} hours<input type="number" min="0" max="1000" step="0.5" value={profileHours[modality]} onChange={(event) => setProfileHours((current) => ({ ...current, [modality]: Number(event.target.value) }))} /></label>)}
         <label className="full-field">Review notes<textarea rows={3} maxLength={2000} value={profileNotes} onChange={(event) => setProfileNotes(event.target.value)} placeholder="Record corrections or the source used to resolve discrepancies." /></label>
       </div>
-      <div className="profile-unit-list">{profileData.units.map((unit) => <div key={`${unit.sequence}-${unit.label}`}><span>Unit {unit.label} · {unit.title || 'Untitled'}{unit.source_page ? ` · p.${unit.source_page}` : ''}</span><label>Hours<input aria-label={`Hours for unit ${unit.label}`} type="number" min="0" max="1000" step="0.5" value={profileUnitHours[unit.label] ?? unit.hours ?? 0} onChange={(event) => setProfileUnitHours((current) => ({ ...current, [unit.label]: Number(event.target.value) }))} /></label><label>Assessment<select aria-label={`Assessment scope for unit ${unit.label}`} value={profileScopes[unit.label] ?? unit.assessment_scope} onChange={(event) => setProfileScopes((current) => ({ ...current, [unit.label]: event.target.value as 'both' | 'cie_only' | 'see_only' }))}><option value="both">CIE and SEE</option><option value="cie_only">CIE only</option><option value="see_only">SEE only</option></select></label></div>)}</div>
+      <div className="profile-unit-list">{profileData.units.map((unit) => <div key={`${unit.sequence}-${unit.label}`}><span>Unit {unit.label} · {unit.title || 'Untitled'}{unit.source_page ? ` · p.${unit.source_page}` : ''}</span><label>Hours<input aria-label={`Hours for unit ${unit.label}`} type="number" min="0" max="1000" step="0.5" value={profileUnitHours[unit.label] ?? unit.hours ?? ''} onChange={(event) => setProfileUnitHours((current) => ({ ...current, [unit.label]: event.target.value }))} /></label><label>Assessment<select aria-label={`Assessment scope for unit ${unit.label}`} value={profileScopes[unit.label] ?? unit.assessment_scope} onChange={(event) => setProfileScopes((current) => ({ ...current, [unit.label]: event.target.value as 'both' | 'cie_only' | 'see_only' }))}><option value="both">CIE and SEE</option><option value="cie_only">CIE only</option><option value="see_only">SEE only</option></select></label></div>)}</div>
       <div className="action-row"><button className="primary" type="button" disabled={Boolean(busyId)} onClick={() => void reviewProfile('verified')}>Verify profile</button><button className="secondary" type="button" disabled={Boolean(busyId)} onClick={() => void reviewProfile('rejected')}>Reject profile</button></div>
     </section>}
     {records.length > 0 && <section className="panel">
@@ -213,6 +211,6 @@ export function SyllabusSources() {
       </article>)}</div> : <p className="empty-state">Upload a syllabus PDF to start building the course concept map.</p>}
     </section>
     {message && <p role="status">{message}</p>}
-    {error && <p className="form-error" role="alert">{error}</p>}
+    {(courseError || error) && <p className="form-error" role="alert">{courseError || error}</p>}
   </main>
 }

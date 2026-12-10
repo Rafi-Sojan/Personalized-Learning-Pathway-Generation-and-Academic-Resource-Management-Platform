@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { deleteAccount, exportAccount } from '../services/account'
 import { logout } from '../services/auth'
+import { clearStoredSession } from '../services/api'
 
 /** Provide authenticated export, account deletion, and session revocation actions. */
 export function Account() {
@@ -29,16 +30,15 @@ export function Account() {
     setError(null)
     setMessage(null)
     try {
+      const token = localStorage.getItem('access_token')
       await deleteAccount(email)
-      localStorage.removeItem('access_token')
-      window.location.assign('/login')
+      if (clearStoredSession(token)) window.location.assign('/login')
     } catch (reason) { setError(reason instanceof Error ? reason.message : 'Unable to delete account') }
   }
 
   /** Revoke the current token on the server before returning to login. */
   async function signOut() {
-    await logout()
-    window.location.assign('/login')
+    if (await logout()) window.location.assign('/login')
   }
 
   return <main>

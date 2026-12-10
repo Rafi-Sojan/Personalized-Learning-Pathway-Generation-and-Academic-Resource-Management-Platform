@@ -1,9 +1,9 @@
 # Deployment and Release Specification
 
 **Document ID:** ILR-REL-001
-**Version:** 2.12
+**Version:** 2.13
 **Status:** Implementation-complete development baseline
-**Last reviewed:** 2026-12-06
+**Last reviewed:** 2026-12-11
 
 ## 1. Supported deployment modes
 
@@ -34,7 +34,7 @@ The following checks are required before a release is approved:
 1. Backend tests, lint, type checks, and dependency audit pass.
 2. Frontend lockfile installation and production build pass.
 3. C++ tests pass using the supported compiler/toolchain.
-4. Database migrations apply cleanly to an empty database and are reversible or have a documented forward-only recovery plan. The backend and release workflows exercise the SQLite path through `0017_nullable_exam_year` and back to `0013` before re-upgrade. The PostgreSQL integration and Compose workflows verify application and service startup.
+4. Database migrations apply cleanly to an empty database and have a tested rollback or documented recovery procedure. The backend and release workflows exercise SQLite through head. At `0018_private_object_cleanup`, drain outstanding private-file deletions before downgrade. The `0017` guard also requires all question years to be known before downgrade to `0016`. The PostgreSQL integration and Compose workflows verify application and service startup.
 5. API authentication, ownership, upload validation, and rate limiting are tested.
 6. Container images are scanned and an SBOM is produced by the security workflow.
 7. Secrets, demo accounts, default credentials, and development fallbacks are removed or overridden.

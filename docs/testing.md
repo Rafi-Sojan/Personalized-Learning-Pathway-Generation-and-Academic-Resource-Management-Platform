@@ -1,9 +1,9 @@
 # Test and Verification Specification
 
 **Document ID:** ILR-TST-001
-**Version:** 3.40
+**Version:** 3.41
 **Status:** Implementation-complete development baseline
-**Last reviewed:** 2026-12-07
+**Last reviewed:** 2026-12-11
 
 ## 1. Verification objectives
 
@@ -332,6 +332,20 @@ The authenticated application shell and dashboard use the same decoder for brows
 - The local Python suite passed 194 tests. PostgreSQL, Redis, and real OCR were exercised separately in a disposable runtime. Ten selected integration and OCR tests passed, including the undated archive, the correction gate for an unnumbered OCR alternative, and duplicate scan verification across separate PDFs. The focused Chromium flow passed with the year input left blank. The production build and bundle budget passed.
 - SQLite and PostgreSQL applied `0017_nullable_exam_year`, downgraded to `0016_exam_pdf_page_identity` on fresh test data, and upgraded again. Once the PostgreSQL test stored an undated question, the migration rejected downgrade to the required-year schema.
 - The authenticated source replay preserved 194 pending questions and 16 original PDFs with zero verified frequency. All 45 previously empty OCR pages received a visual role disposition. [Evaluation §6.9](evaluation.md#69-photographed-pages-and-undated-papers)
+
+### 2.46 Repository sweep on 2026-12-11
+
+The review started from `7208821` and inventoried 291 tracked files. It covered the API, storage and worker, RVCE parsers and data, learner UI, scoring engine, operator scripts, migrations, monitoring, and CI. The following checks used generated test accounts, disposable databases, or read-only academic source files.
+
+| Boundary | Verification |
+|---|---|
+| Learner UI | 37 Chromium scenarios passed. Additional live Chromium checks covered registration from a bookmark, subject creation, a syllabus upload, roadmap loading, and sign-out against FastAPI and SQLite. The pinned frontend build passed its bundle budget. |
+| Packaged learner flow | A disposable pod with PostgreSQL, Redis, API, worker, and Nginx exercised syllabus processing, question import, protected PDF retrieval, verified frequency, and roadmap generation. The packaged API validated a source page, and all 207 candidate rows passed the packaged catalog preflight. |
+| Ranking | Release CTest was run with assertions compiled out. The tests check the exit status independently of assertions. Native and Python results matched on fractional progress and on equal rounded priorities. |
+| Backup and restore | A failed dump, competing publishers, and a Unicode filename were exercised in isolated directories. In PostgreSQL, an intentionally dependent view caused restore to fail after cleanup had begun. The original destination row survived. Removing the dependency and retrying restored the source row. |
+| Metrics and gates | Prometheus tests covered a sustained 10% error rate at ten requests per minute, an idle target, unrelated traffic, and the worker alerts. Ranking tests covered repeated recommendations and fractional years. A non-finite CLI threshold failed closed. |
+
+The full corpus replay and remaining academic checks are recorded in [Evaluation §6.10](evaluation.md#610-repository-sweep-and-source-replay).
 
 ## 3. Security-focused tests
 

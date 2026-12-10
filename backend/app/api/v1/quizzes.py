@@ -4,6 +4,7 @@ from sqlalchemy.orm import Session
 
 from app.core.security import get_current_user
 from app.db.session import get_db
+from app.infrastructure.cache import invalidate_concept_lists, redis_cache
 from app.models import Concept, Course, QuizAttempt, TopicProgress, User, utc_now
 from app.schemas.learning import QuizAttemptRequest, QuizAttemptResponse, QuizQuestion
 
@@ -38,5 +39,7 @@ def submit_attempt(concept_id: str, payload: QuizAttemptRequest, current_user: U
     progress.last_studied_at = utc_now()
     concept.status = "completed" if correct else "in_progress"
     db.commit()
+    redis_cache.delete(f"courses:{current_user.id}")
+    invalidate_concept_lists(current_user.id, concept.course_id)
     db.refresh(attempt)
     return QuizAttemptResponse(attempt_id=attempt.id, correct=correct, score=score)

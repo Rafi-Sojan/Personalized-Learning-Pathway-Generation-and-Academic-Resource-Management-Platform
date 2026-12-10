@@ -8,9 +8,9 @@ namespace scoring {
 
 class Scorer {
 public:
-    /// Compute a priority score from difficulty, progress gap, and prerequisite readiness.
+    /// Compute priority from difficulty, progress gap, and readiness, rounded to hundredths.
     Score score(const ConceptInput& concept) const;
-    /// Return all concepts sorted from highest to lowest priority score.
+    /// Rank by descending score, preserving the input order of equal scores.
     std::vector<Score> rank(std::vector<ConceptInput> concepts) const;
 };
 

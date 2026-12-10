@@ -1,8 +1,8 @@
 # Project Context for Model Handoffs
 
 **Document type:** Continuation brief  
-**Version:** 2.4
-**Last reviewed:** 2026-12-07
+**Version:** 2.5
+**Last reviewed:** 2026-12-11
 **Use with:** [`AGENTS.md`](AGENTS.md) and [`PLAN.md`](PLAN.md)
 
 | Handoff file | Use |
@@ -24,7 +24,7 @@ The product uses uploaded RVCE syllabus copies and question papers as its primar
 |---|---|
 | `frontend/` | React 19, Vite, TypeScript, routing, dashboard, syllabus, concept map, roadmap, and question-frequency UI. |
 | `backend/app/` | FastAPI routes, authentication, authorization, SQLAlchemy models, business services, storage and worker integrations. |
-| `backend/migrations/` | Authoritative Alembic schema history. The repository head is `0017_nullable_exam_year`. |
+| `backend/migrations/` | Authoritative Alembic schema history. The repository head is `0018_private_object_cleanup`. |
 | `ml/` | Bounded PDF/text processing, hybrid explainable concept matching, dependency-aware prioritization, scheduling, and computed evaluation. |
 | `scoring-engine/` | C++17 ranking library and CLI. |
 | `database/` | SQL references, RVCE source manifests/candidate data, seeds, and diagrams. |
@@ -35,6 +35,8 @@ The product uses uploaded RVCE syllabus copies and question papers as its primar
 The system is a modular monolith: the browser calls FastAPI; the API enforces authentication and ownership, persists through SQLAlchemy, and uses deterministic Python learning utilities. PostgreSQL and Redis are provisioned by Compose. Local storage is available for development; S3-compatible private storage is supported for deployment. Redis can be unavailable in development, with a process-local fallback.
 
 ## 3. Current product and data rules
+
+The December 11 repository sweep covers the subject-selection and ingestion UI, course and unit extraction, verified frequency, deferred private-file cleanup, and packaged catalog validation. Review the [verification record](../docs/testing.md#246-repository-sweep-on-2026-12-11) and the [source replay](../docs/evaluation.md#610-repository-sweep-and-source-replay) when resuming work.
 
 - Preserve source document, page, syllabus version, unit, review state, and question metadata wherever available.
 - Only reviewed/verified question records contribute to historical evidence and frequency rankings.

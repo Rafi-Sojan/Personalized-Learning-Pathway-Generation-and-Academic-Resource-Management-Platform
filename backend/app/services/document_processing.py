@@ -2,14 +2,15 @@ import hashlib
 import logging
 from datetime import datetime, timedelta
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 from pypdf import PdfReader
-from sqlalchemy import func, or_, select, update
+from sqlalchemy import case, func, or_, select, update, Update
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.db.session import SessionLocal
-from app.models import Resource
+from app.models import Resource, utc_now
 from ml.preprocessing.ocr_processor import run_pdf_ocr_pages
 from app.services.storage import storage
 from app.core.metrics import metrics
@@ -51,34 +52,34 @@ def document_processing_snapshot(db: Session) -> tuple[dict[str, int], datetime 
     return counts, oldest
 
 
-def recover_stale_resources() -> int:
-    """Release worker leases that exceeded the configured processing timeout."""
-    db = SessionLocal()
-    try:
-        from app.models import utc_now
+def _processing_failure(error: str, now: datetime) -> Update:
+    """Transition a qualifying lease according to its persisted attempt count."""
+    terminal = Resource.processing_attempts >= settings.max_processing_attempts
+    return update(Resource).values(
+        processing_status=case((terminal, "failed"), else_="retryable"),
+        processing_error=error[:1000],
+        processing_next_attempt_at=case(
+            (terminal, None), else_=now + timedelta(seconds=settings.document_retry_delay_seconds),
+        ),
+    )
 
+
+def recover_stale_resources() -> int:
+    """Release only leases that are still expired when the database updates them."""
+    with SessionLocal() as db:
         now = utc_now()
         cutoff = now - timedelta(seconds=settings.worker_timeout_seconds)
-        stale = db.scalars(
-            select(Resource).where(
+        recovered = db.execute(
+            _processing_failure("Worker lease expired before processing completed", now).where(
                 Resource.processing_status == "processing",
-                Resource.processing_started_at.is_not(None),
                 Resource.processing_started_at < cutoff,
             )
-        ).all()
-        for resource in stale:
-            terminal = resource.processing_attempts >= settings.max_processing_attempts
-            resource.processing_status = "failed" if terminal else "retryable"
-            resource.processing_error = "Worker lease expired before processing completed"
-            resource.processing_next_attempt_at = None if terminal else now + timedelta(seconds=settings.document_retry_delay_seconds)
-        if stale:
-            db.commit()
+        ).rowcount
+        db.commit()
+        if recovered:
             metrics.observe_worker("lease_expired")
-            logger.warning("Recovered %s stale document-processing lease(s)", len(stale))
-        return len(stale)
-    finally:
-        db.close()
-
+            logger.warning("Recovered %s stale document-processing lease(s)", recovered)
+        return recovered
 
 
 def process_pdf(upload_path: Path, processed_path: Path) -> int:
@@ -158,12 +159,15 @@ def process_pdf(upload_path: Path, processed_path: Path) -> int:
 
 
 def process_resource_by_id(resource_id: str) -> bool:
-    """Process one resource with durable retry and dead-letter state."""
+    """Publish extracted text or record failure only while this worker owns the lease."""
     db = SessionLocal()
+    claimed_at = utc_now()
+    lease = (
+        Resource.id == resource_id,
+        Resource.processing_status == "processing",
+        Resource.processing_started_at == claimed_at,
+    )
     try:
-        from app.models import utc_now
-
-        claimed_at = utc_now()
         claimed = db.execute(
             update(Resource)
             .where(
@@ -178,47 +182,45 @@ def process_resource_by_id(resource_id: str) -> bool:
                 processing_next_attempt_at=None,
                 processing_error=None,
             )
-        )
-        if claimed.rowcount != 1:
-            db.rollback()
+            .returning(Resource.storage_key, Resource.checksum)
+        ).one_or_none()
+        if claimed is None:
             return False
         db.commit()
-        resource = db.get(Resource, resource_id)
-        if resource is None or not resource.storage_key:
+        storage_key, checksum = claimed
+        if not storage_key:
             raise ValueError("Queued resource has no storage key")
-        with storage.materialize(resource.storage_key) as upload_path:
-            if resource.checksum:
+        with storage.materialize(storage_key) as upload_path, TemporaryDirectory() as directory:
+            if checksum:
                 digest = hashlib.sha256()
                 with upload_path.open("rb") as handle:
                     for chunk in iter(lambda: handle.read(1024 * 1024), b""):
                         digest.update(chunk)
-                if digest.hexdigest() != resource.checksum:
+                if digest.hexdigest() != checksum:
                     raise ValueError("Uploaded document checksum does not match metadata")
-            output_key = f"processed/{resource.id}.txt"
-            output_path = Path(settings.processed_dir).resolve() / f"{resource.id}.txt"
+            output_path = Path(directory) / "extracted.txt"
             process_pdf(upload_path, output_path)
-            storage.put_bytes(output_key, output_path.read_bytes(), content_type="text/plain; charset=utf-8")
-            resource.processed_key = output_key
-            if settings.storage_backend == "s3":
-                output_path.unlink(missing_ok=True)
-        resource.processing_status = "processed"
-        resource.processing_error = None
-        resource.processing_next_attempt_at = None
-        resource.processed_at = utc_now()
+            output = output_path.read_bytes()
+
+        # Hold the row lock across publication so recovery or account deletion
+        # cannot release the lease between the ownership check and the object write.
+        output_key = f"processed/{resource_id}.txt"
+        completed = db.execute(update(Resource).where(*lease).values(
+            processing_status="processed", processed_key=output_key, processed_at=utc_now(),
+        ))
+        if completed.rowcount != 1:
+            return False
+        storage.put_bytes(output_key, output, content_type="text/plain; charset=utf-8")
         db.commit()
         metrics.observe_worker("processed")
         return True
     except Exception as exc:
         db.rollback()
-        resource = db.scalar(select(Resource).where(Resource.id == resource_id))
-        if resource is not None:
-            terminal = resource.processing_attempts >= settings.max_processing_attempts
-            resource.processing_status = "failed" if terminal else "retryable"
-            resource.processing_error = str(exc)[:1000]
-            resource.processing_next_attempt_at = None if terminal else utc_now() + timedelta(seconds=settings.document_retry_delay_seconds)
-            db.commit()
-            metrics.observe_worker("failed" if terminal else "retryable")
-            logger.exception("Document processing failed resource_id=%s terminal=%s", resource_id, terminal)
+        status = db.scalar(_processing_failure(str(exc), utc_now()).where(*lease).returning(Resource.processing_status))
+        db.commit()
+        if status:
+            metrics.observe_worker(status)
+            logger.exception("Document processing failed resource_id=%s status=%s", resource_id, status)
         return False
     finally:
         db.close()

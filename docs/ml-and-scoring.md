@@ -1,9 +1,9 @@
 # ML, Scheduling, and Scoring Design Specification
 
 **Document ID:** ILR-ML-001
-**Version:** 3.5
+**Version:** 3.6
 **Status:** Implementation-complete development baseline
-**Last reviewed:** 2026-12-06
+**Last reviewed:** 2026-12-11
 
 ## 1. Purpose
 
@@ -104,7 +104,7 @@ Each recommendation should be attributable to available evidence such as prerequ
 - PDF text extraction is supported through the backend processing path.
 - OCR is integrated as an optional Tesseract/PyMuPDF provider and is invoked only for image-only documents when enabled. Its dependencies are deliberately excluded from the base API image and must be supplied by a dedicated OCR-enabled image/provider with binary patching and worker metrics.
 - Concept matching is corpus-aware, acronym-aware, OCR-tolerant, hierarchy-aware, and abstention-capable. It remains a deterministic baseline pending a representative, authorized, human-annotated RVCE benchmark.
-- The C++ scorer is independently testable and exposes a line-oriented stdin contract. The backend uses the native executable when `SCORING_ENGINE_PATH` is configured; the Python fallback now applies the same difficulty, mastery-gap, prerequisite-readiness multiplier, and descending ordering contract.
+- The C++ CLI and Python fallback round each priority to two decimal places before sorting. Equal rounded priorities retain input order. The Release-mode test exercises both paths with fractional scores and tied concepts. A malformed CLI record rejects the whole batch before any score is printed.
 - Roadmap estimates are never capped to one day. Concepts that exceed remaining daily capacity are split into ordered sessions, persisted plans require capacity for the complete estimate, and previews may show a clearly labeled partial allocation.
 - Course/semester generation, course-profile review, assessment-mode filtering, typed activities, explicit revision time, unavailable weekdays, and mastery feedback are implemented. Their academic workload quality remains subject to APP-04 review.
 - Stored syllabus copies are processed into bounded, page-tagged text; a conservative unit/module/chapter parser accepts common PDF punctuation and parenthesized hour variants, keeps the printed unit number as a stable grouping key, retains a unit title as a source-aware topic, and merges an immediately repeated heading as a continuation. The baseline does not infer prerequisite edges from headings or ordering. Topic quality and completeness still require review against the applicable RVCE syllabus.

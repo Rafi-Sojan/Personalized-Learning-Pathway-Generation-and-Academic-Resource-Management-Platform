@@ -31,6 +31,8 @@ def evaluate_chronological_frequency(
             raw_year, (str, int, float)
         ):
             continue
+        if isinstance(raw_year, float) and not raw_year.is_integer():
+            continue
         try:
             year = int(raw_year)
         except (TypeError, ValueError, OverflowError):

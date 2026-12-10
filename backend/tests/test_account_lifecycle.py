@@ -9,6 +9,7 @@ from sqlalchemy import func, select
 
 from app.core.security import hash_password
 from app.db.session import SessionLocal
+from app.infrastructure.cache import get_json
 from app.main import app
 from app.models import AuditEvent, Concept, Course, HistoricalExamQuestion, QuizAttempt, Resource, ResourceConceptMapping, StudyPlan, StudyPlanItem, StudyPlanRevision, SyllabusRecord, SyllabusVersion, TopicProgress, User
 from app.services.storage import storage
@@ -83,8 +84,17 @@ def test_account_export_and_deletion_cover_ingestion_and_plan_records() -> None:
     assert payload["syllabus_records"][0]["source_text"] == "Lifecycle Concept"
     assert payload["historical_exam_questions"][0]["source_document"] == "cie.pdf"
 
+    for scope in ({}, {"course_id": course_id}):
+        for syllabus_only in (False, True):
+            concepts = client.get("/api/v1/concepts", headers=headers, params={**scope, "syllabus_only": syllabus_only})
+            assert [item["name"] for item in concepts.json()] == ["Lifecycle Concept"]
+
     deleted = client.post("/api/v1/auth/delete", headers=headers, json={"confirm_email": email})
     assert deleted.status_code == 204, deleted.text
+    assert client.get("/api/v1/auth/export", headers=headers).status_code == 401
+    for scope_key in ("all", course_id):
+        for source_key in ("all-sources", "syllabus"):
+            assert get_json(f"concepts:{user_id}:{scope_key}:{source_key}") is None
 
     db = SessionLocal()
     try:

@@ -10,7 +10,15 @@ from dataclasses import dataclass, field
 _PAGE_MARKER = re.compile(r"^\s*\[\[PAGE\s+(\d+)\]\]\s*$", re.IGNORECASE)
 _CODE_TOKEN = r"(?:\d{2}[A-Z]{2,4}\d{2,3}[A-Z]{0,3}|[A-Z]{2,3}\d{3}[A-Z]{0,3})"
 _COURSE_CODE_LINE = re.compile(rf"\bCOURSE\s+CODE\s*:?\s*({_CODE_TOKEN})\b", re.IGNORECASE)
-_COURSE_CODE_PREFIX = re.compile(r"\bCOURSE\s+CODE\s*:?", re.IGNORECASE)
+_COURSE_CODE_PREFIX = re.compile(r"\bCOURSE\s+CODE\b(?:\s*:)*", re.IGNORECASE)
+_COURSE_INDEX_COLUMNS = re.compile(r"\bcourse\s+code\s+(?:course\s+title|name\s+of\s+the\s+course)\b", re.I)
+_PEDAGOGICAL_HOURS = re.compile(
+    r"\bPedagogical\s+Hours\s*\(\s*L\s*:\s*T\s*:\s*P\s*:\s*S\s*\)"
+    r"(?:\s*:?\s*\d+(?:\.\d+)?(?:\s*:\s*\d+(?:\.\d+)?){3}(?![\d.]|\s*:\s*\d))?",
+    re.I,
+)
+_DECLARED_CODES = re.compile(rf"\s*{_CODE_TOKEN}\b(?:\s*(?:[/,&]|\band\b)\s*{_CODE_TOKEN}\b)*", re.I)
+_SEMESTER_HEADER = re.compile(r"^\s*Semester\s*[:–—-]\s*(?:[IVX]+|\d+)\b", re.I)
 _PARENTHESIZED_CODE = re.compile(rf"\(({_CODE_TOKEN})\)", re.IGNORECASE)
 _STANDALONE_CODE = re.compile(rf"^\s*({_CODE_TOKEN})\s*$", re.IGNORECASE)
 _UNIT_PREFIX = r"(?:UNIT|MODULE|CHAPTER)\s*[-–—�\s]*"
@@ -26,11 +34,12 @@ _UNIT_CONTINUATION_TITLE = re.compile(
     r"^\(?\s*(?:continued|contd\.?|cont\.?|continued\s+from\s+(?:the\s+)?previous\s+page)\s*\)?$",
     re.IGNORECASE,
 )
-_LEADING_MARKER = re.compile(r"^\s*(?:(?:\d+(?:\.\d+)*|[a-zA-Z][.)]|[-•▪◦])\s*[.)\-:]?\s*)+")
+_LEADING_MARKER = re.compile(r"^\s*(?:(?:\d+(?:\.\d+)*(?:[.):](?!\d)|-(?=\s)|(?=\s))|[a-zA-Z][.)]|[-•▪◦])\s*)+")
 _COURSE_METADATA = re.compile(
     r"\b(?:course code|course title|course name|teaching hours|contact hours|credits?|"
     r"prerequisites?|course outcomes?|course objectives?|assessment|examination scheme|"
-    r"semester|category|CIE|SEE|duration|program|rubric|course outcomes?|laboratory experiments)\b",
+    r"semester|category|CIE|SEE|duration|program(?:me)?(?=\s*:)|program(?:me)?\s+(?:outcomes?|objectives?)|"
+    r"rubric|laboratory experiments)\b",
     re.IGNORECASE,
 )
 _TOPIC_STOP = re.compile(
@@ -38,6 +47,8 @@ _TOPIC_STOP = re.compile(
     r"text\s+books?|rubric\s*for|rubric\s+for|assessment\s*:|cie\s+assessment|see\s+assessment)",
     re.IGNORECASE,
 )
+_RUBRIC_HEADER = re.compile(r"^\s*rubric\s*for\b", re.I)
+_COURSE_FOOTER = re.compile(r"^(?:Artificial Intelligence and Machine Learning\s+\d+|[\w &/-]+Courses?\s+Page\s+\d+)$", re.I)
 _TOPIC_HEADING = re.compile(
     r"(?:^|\n|(?<=[.;])\s+|(?<=,)\s+)([A-Z][A-Za-z0-9/&()'’+\- \t]{2,90}?):\s*"
 )
@@ -157,7 +168,7 @@ def _is_unit_continuation_title(title: str) -> bool:
 
 
 def _course_codes_near_line(lines: list[str], index: int) -> tuple[str, ...]:
-    """Read slash-separated aliases from a course-code line and at most two wrapped continuations."""
+    """Read contiguous declared aliases, excluding index columns and incidental nearby codes."""
     wrapped_label = (
         lines[index].strip().casefold() == "course"
         and index + 1 < len(lines)
@@ -173,13 +184,10 @@ def _course_codes_near_line(lines: list[str], index: int) -> tuple[str, ...]:
             break
     joined = " ".join(fragments)
     code_region = _COURSE_CODE_PREFIX.split(joined, maxsplit=1)[-1]
-    code_region = re.split(r"\b(?:CIE|Credits?|Semester|Category)\b", code_region, maxsplit=1, flags=re.I)[0]
-    values: list[str] = []
-    for match in re.finditer(rf"\b{_CODE_TOKEN}\b", code_region, re.I):
-        code = re.sub(r"[^A-Z0-9]", "", match.group(0).upper())
-        if code not in values:
-            values.append(code)
-    return tuple(values)
+    declaration = _DECLARED_CODES.match(code_region)
+    if not declaration:
+        return ()
+    return tuple(dict.fromkeys(re.findall(_CODE_TOKEN, declaration.group().upper())))
 
 
 def _starts_course_code(lines: list[str], index: int) -> bool:
@@ -207,33 +215,54 @@ def extract_declared_course_codes(text: str) -> set[str]:
     return codes
 
 
+def _section_start(lines: list[str], code: int, marker: int | None, previous_code: int | None) -> int:
+    """Locate the source boundary, including a new unit outline printed before a late code cell."""
+    lower = max(marker + 1 if marker is not None else 0, previous_code + 1 if previous_code is not None else 0)
+    semester = next((i for i in range(code - 1, lower - 1, -1) if _SEMESTER_HEADER.match(lines[i])), None)
+    if marker is not None and (previous_code is None or previous_code < marker):
+        first_unit = next((m for line in lines[lower:code] if (m := _UNIT_HEADING.match(line))), None)
+        if first_unit and first_unit[1].upper() in {"I", "1"} and (
+            previous_code is None or any(_TOPIC_STOP.match(line.strip()) for line in lines[previous_code:marker])
+        ):
+            # Some PDF text layers emit all teaching rows before the semester and code cells.
+            return marker
+        if previous_code is None and semester is None:
+            return marker
+    return semester if semester is not None else code
+
+
 def select_syllabus_course_section(text: str, course_code: str) -> str | None:
     """Select one course-code section from a combined RVCE scheme PDF.
 
-    Return the full text when the document has no course-code markers, the
-    matching page-preserving section when found, or an empty string when the
-    document is multi-course and the requested subject is absent.
+    Return the selected section with physical page markers. Return an empty
+    string for an index-only document or an absent course in a declared
+    collection. Unlabeled standalone syllabi return None for whole-copy parsing.
     """
     lines = text.splitlines()
-    matches: list[tuple[int, tuple[str, ...]]] = []
+    matches: list[tuple[int, int | None, tuple[str, ...]]] = []
+    marker: int | None = None
+    previous_code: int | None = None
     for index, line in enumerate(lines):
-        if _starts_course_code(lines, index):
+        if _PAGE_MARKER.match(line):
+            marker = index
+        elif _starts_course_code(lines, index):
             codes = _course_codes_near_line(lines, index)
-            if codes:
-                matches.append((index, codes))
-    if not matches:
-        return None
+            # An explicit empty code cell still delimits a subject in a combined book.
+            if codes or line.strip().casefold() == "course" or re.search(r"\bcourse\s+code\s*:", line, re.I):
+                start = _section_start(lines, index, marker, previous_code)
+                matches.append((start, marker, codes))
+                previous_code = index
+    if not any(codes for _, _, codes in matches):
+        return "" if len(matches) > 1 or _COURSE_INDEX_COLUMNS.search(text) else None
     target = re.sub(r"[^A-Z0-9]", "", course_code.upper())
-    for match_index, (start, codes) in enumerate(matches):
+    for match_index, (start, page_marker, codes) in enumerate(matches):
         if target not in codes:
             continue
         end = matches[match_index + 1][0] if match_index + 1 < len(matches) else len(lines)
-        page_marker = next((position for position in range(start - 1, -1, -1) if _PAGE_MARKER.match(lines[position])), None)
-        if page_marker is None:
-            return "\n".join(lines[start:end])
-        if match_index and matches[match_index - 1][0] > page_marker:
-            return "\n".join([lines[page_marker], *lines[start:end]])
-        return "\n".join(lines[page_marker:end])
+        section = lines[start:end]
+        if page_marker is not None and start > page_marker:
+            section.insert(0, lines[page_marker])
+        return "\n".join(section)
     return ""
 
 
@@ -352,9 +381,18 @@ def extract_course_profile(text: str, course_code: str = "", course_title: str =
     cie_marks: str | None = None
     see_marks: str | None = None
     total_hours_seen = False
+    in_rubric = False
     units: list[SyllabusUnitProfile] = []
+    workload_evidence: dict[str, None] = {}
     for index, (line, page) in enumerate(lines):
         window = _clean_profile_line(" ".join(item[0] for item in lines[index : index + 4]))
+        if "pedagogical" in line.casefold():
+            same_page = " ".join(value for value, origin in lines[index : index + 4] if origin == page)
+            printed = _PEDAGOGICAL_HOURS.search(same_page)
+            if printed and printed.start() < len(line):
+                location = f" on PDF page {page}" if page is not None else ""
+                issue = f"The source prints “{printed.group()}”{location}. Confirm what S denotes before entering reviewed workload hours."
+                workload_evidence[issue] = None
         category_match = re.search(
             r"\bCategory\s*:\s*(.+?)(?=\s+(?:Stream|CIE|SEE|Course(?:\s+(?:Code|Title|Name))?|Credits?|Total\s+Hours)\b|$)",
             window,
@@ -374,8 +412,8 @@ def extract_course_profile(text: str, course_code: str = "", course_title: str =
                 "practical": float(credit_match.group(3)),
             }
         total_match = re.search(r"\bTotal\s+Hours\s*:\s*(.+?)(?=\s+SEE\b|$)", window, re.I)
-        if total_match and not total_hours_seen:
-            for hours, suffix in re.findall(r"(\d+(?:\.\d+)?)\s*(EL|L|T|P)\b", total_match.group(1), re.I):
+        if total_match and total_match.start() < len(line) and not total_hours_seen:
+            for hours, suffix in re.findall(r"(\d+(?:\.\d+)?)\s*\(?\s*(EL|L|T|P)\b", total_match.group(1), re.I):
                 key = {"L": "lecture", "T": "tutorial", "P": "practical", "EL": "experiential"}[suffix.upper()]
                 modality_hours[key] += float(hours)
             total_hours_seen = any(modality_hours.values())
@@ -387,7 +425,9 @@ def extract_course_profile(text: str, course_code: str = "", course_title: str =
             see_match = re.search(r"\bSEE\s*:\s*(\d+(?:\s*\+\s*\d+)*)\s*Marks?", window, re.I)
             if see_match:
                 see_marks = re.sub(r"\s+", "", see_match.group(1))
-        unit_match = _UNIT_HEADING.match(line)
+        if _RUBRIC_HEADER.match(line):
+            in_rubric = True
+        unit_match = None if in_rubric else _UNIT_HEADING.match(line)
         if unit_match:
             number, raw_title, raw_hours = unit_match.groups()
             title = raw_title.strip(" :-")
@@ -437,7 +477,7 @@ def extract_course_profile(text: str, course_code: str = "", course_title: str =
 
     resolved_code = course_code or (course_codes[0] if course_codes else "")
     profile_type = _course_type(resolved_code, course_title, category, credit_allocation, text)
-    issues: list[str] = []
+    issues = list(workload_evidence)
     if not units:
         issues.append("No ordered unit structure was detected; verify the source text before scheduling.")
     if not any(modality_hours.values()):
@@ -490,8 +530,11 @@ def extract_syllabus_facts(text: str, limit: int = 500) -> list[SyllabusFact]:
         line = re.sub(r"\s+", " ", raw_line).strip()
         if len(line) < 5 or len(line) > 500:
             continue
+        if _RUBRIC_HEADER.match(line):
+            in_assessment_rubric = True
+            unit = None
         unit_heading = _UNIT_HEADING.match(line)
-        if unit_heading:
+        if unit_heading and not in_assessment_rubric:
             number, title, raw_hours = unit_heading.groups()
             unit = number.upper()
             hours = float(raw_hours) if raw_hours else None
@@ -502,14 +545,10 @@ def extract_syllabus_facts(text: str, limit: int = 500) -> list[SyllabusFact]:
             continue
         if re.search(r"list of laboratory experiments|laboratory experiments", line, re.I):
             in_lab_list = True
-        if re.search(r"rubric for .*examination", line, re.I):
-            in_assessment_rubric = True
         if in_lab_list and re.match(r"^(?:PART\s*[- ]?B|COURSE OUTCOMES|RUBRIC FOR)", line, re.I):
             in_lab_list = False
-        if in_assessment_rubric and re.match(r"^(?:COURSE OUTCOMES|UNIT\s*[- ]?I\b)", line, re.I):
-            in_assessment_rubric = False
         is_course_title = (
-            line.isupper()
+            not in_assessment_rubric and line.isupper()
             and len(re.sub(r"[^A-Z]", "", line)) >= 8
             and not re.search(r"\b(?:RUBRIC|PART|COURSE OUTCOMES|LABORATORY|COURSE CODE|TOTAL)\b", line)
         )
@@ -519,12 +558,15 @@ def extract_syllabus_facts(text: str, limit: int = 500) -> list[SyllabusFact]:
                 seen.add(identity)
                 facts.append(SyllabusFact("course_title", line, page, unit))
             continue
-        selected_type = "lab" if in_lab_list else "assessment" if in_assessment_rubric and re.search(r"\b(?:PART\s*[A-Z]|objective type|unit\s*[IVX0-9]|marks|total)\b", line, re.I) else None
+        selected_type = "lab" if in_lab_list else "assessment" if in_assessment_rubric and (
+            unit_heading or re.search(r"\b(?:PART\s*[A-Z]|objective type|marks|total)\b", line, re.I)
+        ) else None
         if selected_type:
             identity = (selected_type, line.casefold())
             if identity not in seen:
                 seen.add(identity)
-                facts.append(SyllabusFact(selected_type, line, page, unit))
+                fact_unit = unit_heading[1].upper() if unit_heading else unit
+                facts.append(SyllabusFact(selected_type, line, page, fact_unit))
             continue
         for record_type, pattern in patterns:
             if pattern.search(line):
@@ -573,6 +615,8 @@ def extract_syllabus_topics(text: str, limit: int = 300) -> list[SyllabusTopic]:
     contents_page: int | None = None
     ignored = {"contents", "table of contents", "syllabus", "course outcomes", "course objectives", "index"}
     source_lines = _coalesced_lines(text)
+    rubric = next((i for i, line in enumerate(source_lines) if _RUBRIC_HEADER.match(line)), len(source_lines))
+    source_lines = source_lines[:rubric]
     has_unit_headings = any(_UNIT_HEADING.match(re.sub(r"\s+", " ", line).strip()) for line in source_lines)
     if not has_unit_headings:
         current_block = _UnitBlock("", None, None)
@@ -590,7 +634,7 @@ def extract_syllabus_topics(text: str, limit: int = 300) -> list[SyllabusTopic]:
         if not line:
             continue
         key = line.casefold().strip(" .:-")
-        if key in {"contents", "table of contents", "index"} or re.search(r"COURSE CODE\s+COURSE TITLE|INDEX\s+(?:THIRD|FOURTH) SEMESTER", line, re.I):
+        if key in {"contents", "table of contents", "index"} or _COURSE_INDEX_COLUMNS.search(line) or re.search(r"INDEX\s+(?:THIRD|FOURTH) SEMESTER", line, re.I):
             skip_contents = True
             contents_page = page
             continue
@@ -622,11 +666,13 @@ def extract_syllabus_topics(text: str, limit: int = 300) -> list[SyllabusTopic]:
             continue
 
         if _TOPIC_STOP.match(line):
-            current_block = None if has_unit_headings else current_block
+            if not has_unit_headings:
+                break
+            current_block = None
             continue
         if current_block is None:
             continue
-        if re.fullmatch(r"Artificial Intelligence and Machine Learning\s+\d+", line, re.I):
+        if _COURSE_FOOTER.fullmatch(line):
             continue
         if _COURSE_METADATA.search(line) or re.search(r"\b(?:ISBN|https?://|www\.)\b", line, re.I):
             continue

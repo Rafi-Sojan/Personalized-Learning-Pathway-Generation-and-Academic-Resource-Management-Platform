@@ -3,6 +3,15 @@
 
 PRAGMA foreign_keys = ON;
 
+CREATE TABLE IF NOT EXISTS private_object_cleanup (
+  id TEXT PRIMARY KEY NOT NULL,
+  storage_key TEXT NOT NULL,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  failure_count INTEGER NOT NULL DEFAULT 0,
+  next_attempt_at TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS ix_private_object_cleanup_due ON private_object_cleanup(next_attempt_at, id);
+
 CREATE TABLE IF NOT EXISTS users (
   id TEXT PRIMARY KEY,
   email TEXT NOT NULL UNIQUE,

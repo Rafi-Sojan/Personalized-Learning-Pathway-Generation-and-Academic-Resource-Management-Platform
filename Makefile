@@ -1,6 +1,6 @@
 PYTHON ?= python
 
-.PHONY: environment release-environment install backend frontend test quality security cpp compose-up compose-down migrate evaluate validate-rvce extract-rvce release-verify load-test clean
+.PHONY: environment release-environment install backend frontend test quality security cpp compose-up compose-down compose-smoke migrate evaluate validate-rvce extract-rvce release-verify load-test clean
 
 environment:
 	$(PYTHON) scripts/check_environment.py
@@ -57,10 +57,9 @@ load-test:
 	$(PYTHON) scripts/load_test.py --url http://localhost:8000/health/ready --requests 100 --workers 10
 
 compose-smoke:
-	docker compose up --build --detach
-	curl --fail http://localhost:8000/health/ready
-	curl --fail http://localhost:5173/health
-	docker compose down --volumes
+	docker compose up --build --wait
+	$(PYTHON) scripts/load_test.py --url http://localhost:8000/health/ready --requests 1 --workers 1 --expect-status ready
+	curl --fail --retry 5 --retry-connrefused http://localhost:5173/health
 
 cpp:
 	cmake -S scoring-engine -B scoring-engine/build

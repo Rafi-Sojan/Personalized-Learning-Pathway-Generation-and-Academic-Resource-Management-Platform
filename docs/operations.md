@@ -1,9 +1,9 @@
 # Operations and Runbook
 
 **Document ID:** ILR-OPS-001
-**Version:** 3.4
+**Version:** 3.5
 **Status:** Implementation-complete development baseline
-**Last reviewed:** 2026-12-06
+**Last reviewed:** 2026-12-11
 
 ## 1. Operational responsibility
 
@@ -91,7 +91,7 @@ Development startup creates missing tables automatically. No account or course i
 alembic -c backend/alembic.ini upgrade head
 ```
 
-The current application requires `0017_nullable_exam_year`. Back up an existing database before upgrading and record the prior and resulting Alembic revisions. If undated questions have been stored, keep `0017` or restore the pre-upgrade backup for rollback. The migration refuses to restore a required year while any rows are undated. The `0016` downgrade drops PDF page fingerprints, and the `0015` downgrade drops original question fingerprints. For upgrades that cross `0014`, verify that legacy plans received a start date and each plan item received its concept's course ID. The `0014` downgrade represents a semester plan by its first ordered course.
+The current application requires `0018_private_object_cleanup`. Finish pending private-object deletion work before downgrading through this revision. Back up an existing database before upgrading and record the prior and resulting Alembic revisions. If undated questions have been stored, keep `0017` or restore the pre-upgrade backup for rollback. The migration refuses to restore a required year while any rows are undated. The `0016` downgrade drops PDF page fingerprints, and the `0015` downgrade drops original question fingerprints. For upgrades that cross `0014`, verify that legacy plans received a start date and each plan item received its concept's course ID. The `0014` downgrade represents a semester plan by its first ordered course.
 
 PostgreSQL remains authoritative. Redis may be flushed or unavailable without destroying progress, quiz, or roadmap records.
 
@@ -102,7 +102,9 @@ python scripts/backup_database.py
 python scripts/restore_database.py backups/learning-<timestamp>.dump
 ```
 
-The backup utility refuses to overwrite an existing artifact or sidecar, writes through a same-directory `.partial` file, requests owner-only permissions where the platform supports them, and creates a matching `.sha256` sidecar. It removes a newly created artifact if sidecar publication fails so an unverified new backup cannot be mistaken for a complete recovery point. PostgreSQL passwords supplied in `DATABASE_URL` are moved into the child process environment rather than passed in the `pg_dump` or `pg_restore` command line. The restore utility verifies the sidecar, asks `pg_restore` to inspect the archive before confirmation, and requires the exact configured target database name instead of a generic confirmation word. It uses `--clean`, so it is destructive to the selected target, but it also uses `--exit-on-error`, `--no-owner`, and `--no-privileges` to stop on the first restore fault and avoid importing ownership or grant state unexpectedly.
+The backup command exclusively reserves a same-directory `.partial` file with owner-only permissions on POSIX. It uses hard links to publish the completed dump and UTF-8 checksum record without overwriting existing files. Choose a destination filesystem that supports hard links. If the command reports a failure, it removes its own partial files and any dump it published without a matching sidecar. An interrupted process may leave a partial file. Check for an active writer before recovering it.
+
+Specify the PostgreSQL host, port, and database in the URI authority and path. The utilities reject query options that can redirect the connection. Passwords in the authority or the `password` query option are passed through the child environment. Restore checks the checksum and archive structure, then asks for the decoded database name. It applies `--clean`, `--if-exists`, `--no-owner`, and `--no-privileges` in a single transaction. A successful restore replaces objects from the archive. A database error rolls the transaction back.
 
 Do not use `--allow-unverified` except after an operator has independently verified a legacy backup's integrity and recorded that exception. Backup files and sidecars are ignored by Git and must be encrypted and retained according to the production policy.
 
@@ -111,6 +113,8 @@ Do not use `--allow-unverified` except after an operator has independently verif
 Run `python scripts/audit_exam_duplicates.py` from the repository root with the intended `DATABASE_URL` and private storage configuration. Pass `--course-id` to limit the report to a subject. The command opens SQLite files read-only and starts a read-only PostgreSQL transaction. It groups raw checksum matches and serialized page matches within each course. For older rows it can read retained source objects to compute the page fingerprint and report missing or invalid evidence. Each candidate group includes the resource IDs and counts of total and verified questions. The report contains archive metadata and belongs in the private review location. A reviewer records which source represents each paper before any corrective action is applied.
 
 ## Health verification
+
+`make compose-smoke` builds and starts the configured Compose stack, waits for readiness, and checks the API and frontend. It leaves services running and preserves named volumes. Use `make compose-down` to stop the local stack afterward.
 
 After startup, verify that the API responds, the interactive documentation loads, the frontend can reach the configured API origin, database migrations are current, and Redis connectivity is either healthy or intentionally operating in fallback mode. Perform an authenticated smoke test for learner registration/login, branch/scheme/semester subject creation, optional syllabus attachment, syllabus processing, concept-map generation, course-profile review, course and explicit semester roadmap creation, typed session completion/mastery, and question-frequency access. Confirm that an unreviewed available profile blocks persistence, mixed semester scope is rejected, a reviewed CIE-only unit does not appear in an SEE plan, personal subjects are labeled personal, and verified catalog enrollment is unavailable when the selected scope has no approved rows. Progress and quiz endpoints remain compatibility APIs and are not part of the learner UI flow.
 

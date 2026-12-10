@@ -1,5 +1,6 @@
 
 from dataclasses import replace
+from datetime import timedelta
 import os
 from types import SimpleNamespace
 from uuid import uuid4
@@ -14,6 +15,43 @@ from app.main import app
 from app.models import Resource, utc_now
 from app.services import document_processing as dp
 
+
+@pytest.mark.parametrize("old_worker_fails", [False, True])
+def test_reclaimed_worker_preserves_replacement_result(monkeypatch, old_worker_fails):
+    """A delayed extraction must leave the replacement worker's state and bytes intact."""
+    key = f"{uuid4()}.pdf"
+    dp.storage.put_bytes(key, b"synthetic source")
+    with SessionLocal() as db:
+        row = Resource(title="test.pdf", kind="pdf", storage_key=key, processing_status="queued")
+        db.add(row)
+        db.commit()
+        resource_id = row.id
+
+    def replacement_extract(_upload, output):
+        """Produce distinguishable bytes for the second attempt."""
+        output.write_bytes(b"replacement")
+        return 11
+
+    def delayed_extract(_upload, output):
+        """Let the replacement finish before returning the old attempt's result."""
+        with SessionLocal() as db:
+            db.get(Resource, resource_id).processing_started_at = utc_now() - timedelta(days=1)
+            db.commit()
+        assert dp.recover_stale_resources() >= 1
+        monkeypatch.setattr(dp, "process_pdf", replacement_extract)
+        assert dp.process_resource_by_id(resource_id)
+        if old_worker_fails:
+            raise ValueError("old attempt failed")
+        output.write_bytes(b"old attempt")
+        return 11
+
+    monkeypatch.setattr(dp, "settings", replace(dp.settings, document_retry_delay_seconds=0))
+    monkeypatch.setattr(dp, "process_pdf", delayed_extract)
+    assert not dp.process_resource_by_id(resource_id)
+    with SessionLocal() as db:
+        result = db.get(Resource, resource_id)
+        assert (result.processing_status, result.processing_attempts, result.processing_error) == ("processed", 2, None)
+        assert dp.storage.read_bytes(result.processed_key) == b"replacement"
 
 
 def test_mixed_pdf_ocr_only_scanned_page(tmp_path, monkeypatch):

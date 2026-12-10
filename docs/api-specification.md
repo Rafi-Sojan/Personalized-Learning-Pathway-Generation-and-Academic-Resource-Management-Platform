@@ -1,9 +1,9 @@
 # API Specification
 
 **Document ID:** ILR-API-001
-**Version:** 3.13
+**Version:** 3.14
 **Status:** Implementation-complete development baseline
-**Last reviewed:** 2026-12-07
+**Last reviewed:** 2026-12-11
 
 ## 1. Contract conventions
 
@@ -22,7 +22,7 @@ Successful responses use the route-specific JSON schema. Validation and authoriz
 | GET | `/auth/me` | Yes | Read the authenticated user |
 | POST | `/auth/logout` | Yes | Revoke all issued tokens for the authenticated user |
 | GET | `/auth/export` | Yes | Export the authenticated user's profile, owned academic provenance, learning records, plans/revisions, review records, and audit events |
-| POST | `/auth/delete` | Yes | Permanently delete the authenticated user's dependent database rows and private files after email confirmation |
+| POST | `/auth/delete` | Yes | Delete the confirmed account and commit durable removal work for its private files |
 | GET | `/courses` | Yes | List owned subject workspaces with academic scope, origin, mapped-topic count, and latest syllabus status |
 | POST | `/courses` | Yes | Create a personal subject workspace in an optional validated RVCE branch/scheme/semester scope |
 | GET | `/concepts?course_id={id}&syllabus_only={bool}` | Yes | List owned concepts, hierarchy, review state, and prerequisites; syllabus-only output omits rejected current topics |
@@ -129,7 +129,7 @@ The retained-paper list returns `id`, `title`, `source`, and `exam_year`. The so
 
 Verification returns HTTP `409` when a question uses the same printed location on an exact page scan already verified in a different PDF for the same subject. This check also applies to a legacy verified row if its original scan is retained. A partial OCR alternative without a question number returns HTTP `422` until the reviewer supplies the printed number.
 
-If a PDF import fails or contains only duplicate questions, the newly written object and uncommitted resource row are removed. Account exports include source-backed syllabus records, historical questions and their matcher evidence, study-plan algorithm versions, plan items/revisions, mappings, and audit events. Account deletion removes those records in foreign-key-safe order, anonymizes any surviving review references to the deleted user, invalidates user caches, and then removes owned private objects.
+If a PDF import fails or contains only duplicate questions, the newly written object and uncommitted resource row are removed. Account exports include source-backed syllabus records, historical questions and their matcher evidence, study-plan algorithm versions, plan items/revisions, mappings, and audit events. A successful `POST /auth/delete` returns `204` after account erasure and durable recording of private-object cleanup. The API invalidates user caches and attempts up to ten object deletions immediately. The worker handles remaining jobs and retries storage failures. If the queue insert fails, the transaction rolls back and the account and its objects remain available.
 
 Question review accepts a flat optional JSON body with `prompt`, `paper_part`, `question_kind`, `question_number`, `subpart`, `marks`, `source_page`, or `difficulty`. Omitted fields retain their current values. Explicit `null` clears optional fields. Part labels are A–D, evidence types are `quiz` and `main`, marks range from 0 to 1000, and difficulty ranges from 1 to 5. A changed page must fall within the retained PDF. The original source resource remains attached. A prompt change clears its previous mapping unless that review explicitly chooses a verified concept. The response is the updated question, and the audit event records the actor, decision, and changed field names.
 ## 5. Compatibility policy

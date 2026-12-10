@@ -1,9 +1,9 @@
 # RVCE Syllabus Catalog Specification
 
 **Document ID:** ILR-RVCE-001  
-**Version:** 1.3
+**Version:** 1.4
 **Status:** PDF candidates extracted; academic verification pending
-**Last reviewed:** 2026-11-24
+**Last reviewed:** 2026-12-11
 
 ## 1. Authority
 
@@ -24,7 +24,8 @@ The catalog uses the official [RVCE scheme and syllabus page](https://rvce.edu.i
 - `scripts/import_rvce_candidates.py --token <admin-token>` submits the generated candidate file in bounded batches. Once approved, a learner can use `POST /api/v1/catalog/rvce/enroll` to materialize source-linked subject workspaces. Enrollment creates no placeholder concepts; concepts still require the learner's stored and processed syllabus copy.
 - **My subjects** also permits a learner to create a private branch/scheme/semester workspace and attach a syllabus. That record has `origin=personal`, does not insert into this catalog, and must not be cited as academic verification. The branch and scheme choices still come from the controlled manifest.
 - ET/TE is represented as one normalized application code with the source variation retained as an alias; no subject data is inferred from that normalization.
-- `database/rvce-course-record.schema.json` defines the source-backed course-row contract.
+- The importer validates the entire input against the course-row schema, source inventory, academic scope, and pending status before sending the first batch. Errors identify the row and field. An unknown contact-hour value is stored as null. A transport or server error after a successful batch can leave those earlier rows imported.
+- The backend and OCR images include the program catalog, source inventory, course-row schema, pending candidates, and conflicts. Packaged APIs and repository checkouts use the inventory stored alongside the program catalog.
 - `scripts/validate_rvce_courses.py` rejects unknown programs, unsupported schemes, duplicate course identities, invalid credits, missing SHA-256 source checksums, and unverified status values.
 - `scripts/export_rvce_review_packet.py --output-dir review-packets` validates the 207 candidates, then writes a deterministic candidate worksheet and a separate conflict-resolution worksheet. Both retain the source filename, page, checksum, and official URL, but leave every approval/rejection, first-year branch mapping, reviewer, date, and note field blank. `review-packets/` is ignored because completed worksheets are reviewer evidence, not source-controlled catalog data.
 

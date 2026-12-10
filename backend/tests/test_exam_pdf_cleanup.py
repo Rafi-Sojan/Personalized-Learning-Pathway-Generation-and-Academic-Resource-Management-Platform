@@ -25,6 +25,50 @@ from scripts.smoke_stack import check_syllabus, fixture_pdf, register_learner
 client = TestClient(app)
 
 
+def test_topic_repeat_count_preserves_mathematical_wording() -> None:
+    """An operator change affects repeat counts, while identical occurrences still count."""
+    headers = register_learner(client)
+    course = client.post("/api/v1/courses", headers=headers, json={"code": "MATH1", "title": "Sign conventions"})
+    assert course.status_code == 201
+    scope = {"course_id": course.json()["id"]}
+    concept_id = check_syllabus(client, headers, scope["course_id"], timeout=5)
+    for year, expression in enumerate(("x+y", "x-y", "x+y"), start=2020):
+        response = client.post("/api/v1/exams/import", headers=headers, json={
+            **scope, "source": "Annual paper", "exam_year": year, "text": f"PART B\n1. Evaluate {expression} given the inputs.",
+        })
+        assert response.status_code == 201, response.text
+        question, = response.json()
+        review = client.post(f"/api/v1/exams/questions/{question['id']}/review", headers=headers,
+                             params={"status": "verified", "concept_id": concept_id})
+        assert review.status_code == 200
+    report = client.get("/api/v1/exams/frequency", headers=headers, params=scope).json()
+    topic, = report["topics"]
+    assert (topic["question_count"], topic["repeat_count"]) == (3, 1)
+    repeat, = report["repeated_questions"]
+    assert repeat["question_count"] == 2 and "x+y" in repeat["prompt"]
+
+
+def test_archive_and_frequency_search_for_literal_percent() -> None:
+    """Searching for a printed percent sign selects only the matching source wording."""
+    headers = register_learner(client)
+    course = client.post("/api/v1/courses", headers=headers, json={"code": "RATE1", "title": "Rates"})
+    assert course.status_code == 201
+    scope = {"course_id": course.json()["id"]}
+    imported = client.post("/api/v1/exams/import", headers=headers, json={
+        **scope, "source": "Practice paper", "text": "PART B\n1. Calculate 5% interest.\n2. Calculate simple interest.",
+    })
+    assert imported.status_code == 201, imported.text
+    rows = imported.json()
+    assert len(rows) == 2
+    for row in rows:
+        review = client.post(f"/api/v1/exams/questions/{row['id']}/review", headers=headers, params={"status": "verified"})
+        assert review.status_code == 200
+    filters = {**scope, "search": "%"}
+    matches = client.get("/api/v1/exams/questions", headers=headers, params=filters).json()
+    assert [row["id"] for row in matches] == [rows[0]["id"]]
+    assert client.get("/api/v1/exams/frequency", headers=headers, params=filters).json()["question_count"] == 1
+
+
 def test_transcribed_first_question_retains_the_pdf_and_supports_later_rows() -> None:
     """Allow a learner to start review on a PDF that needs manual transcription."""
     headers = register_learner(client)
@@ -152,7 +196,6 @@ def test_duplicate_scan_cannot_be_verified_from_another_packet(monkeypatch: pyte
     course = client.post("/api/v1/courses", headers=headers, json={"code": "SCAN1", "title": "Repeated scan"})
     assert course.status_code == 201
     params = {"course_id": course.json()["id"]}
-    monkeypatch.setattr(exams, "_retained_scan_identity", lambda *_: "same scan")
     row = {"prompt": "Explain the first method.", "question_number": "4", "subpart": "a", "paper_part": "B",
            "question_kind": "main", "assessment_type": "see"}
     candidates = []
@@ -169,11 +212,19 @@ def test_duplicate_scan_cannot_be_verified_from_another_packet(monkeypatch: pyte
         )
         assert response.status_code == 201, response.text
         candidates.append(response.json()[0])
-    reviews = [
-        client.post(f"/api/v1/exams/questions/{item['id']}/review", headers=headers, params={"status": "verified"})
-        for item in candidates
-    ]
-    assert [review.status_code for review in reviews] == [200, 409]
+    first, second = [f"/api/v1/exams/questions/{item['id']}/review" for item in candidates]
+    assert client.post(first, headers=headers, params={"status": "verified"}).status_code == 200
+
+    def unavailable_source(_key):
+        """Simulate a temporary outage during comparison with an existing verified page."""
+        raise OSError("source temporarily unavailable")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(exams.storage, "materialize", unavailable_source)
+        assert client.post(second, headers=headers, params={"status": "verified"}).status_code == 503
+    assert client.get("/api/v1/exams/frequency", headers=headers, params=params).json()["question_count"] == 1
+    monkeypatch.setattr(exams, "_retained_scan_identity", lambda *_: "same scan")
+    assert client.post(second, headers=headers, params={"status": "verified"}).status_code == 409
     assert client.get("/api/v1/exams/frequency", headers=headers, params=params).json()["question_count"] == 1
 
 
@@ -194,6 +245,7 @@ def test_printed_location_conflict_is_flagged_and_correctable() -> None:
     assert client.post(f"/api/v1/exams/questions/{first['id']}/review", headers=headers, params=params).status_code == 200
     review = f"/api/v1/exams/questions/{second['id']}/review"
     assert client.post(review, headers=headers, params=params).status_code == 409
+    assert client.post(review, headers=headers, params=params, json={"question_number": None}).status_code == 422
     corrected = client.post(review, headers=headers, params=params, json={"question_number": "2"})
     assert corrected.status_code == 200, corrected.text
     assert corrected.json()["question_number"] == "2"
@@ -557,6 +609,8 @@ def test_question_review_checks_the_page_against_the_retained_pdf(monkeypatch: p
     assert imported.status_code == 201, imported.text
     question = imported.json()[0]
     review_url = f"/api/v1/exams/questions/{question['id']}/review"
+    missing_page = client.post(review_url, headers=headers, params={"status": "verified"}, json={"source_page": None})
+    assert missing_page.status_code == 422
     invalid = client.post(review_url, headers=headers, params={"status": "verified"}, json={"source_page": 3, "marks": 99})
     assert invalid.status_code == 422
     stranger = client.post("/api/v1/auth/register", json={"email": f"stranger-{uuid4().hex}@example.com", "name": "Another Learner", "password": "unrelated-password"})

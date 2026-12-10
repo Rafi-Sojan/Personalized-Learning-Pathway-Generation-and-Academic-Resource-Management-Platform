@@ -1,6 +1,6 @@
 # System Design
 
-**Handoff reference · Version 1.0 · 2026-12-06**
+**Handoff reference · Version 1.1 · 2026-12-11**
 
 ## Subject and syllabus flow
 
@@ -28,6 +28,7 @@
 | A paper import adds no new rows or persistence fails | The transaction rolls back and the uncommitted private object is removed. |
 | A paper copy preserves the same serialized PDF pages | The course-scoped paper identity rejects the duplicate with HTTP `409`. |
 | A document-processing attempt fails or its lease expires | Durable state records a retryable or terminal failure according to the configured attempt limit. |
-| A persistent database needs schema changes | Use the Alembic history and a verified backup for the intended database. The current repository head is `0017_nullable_exam_year`. |
+| Account deletion encounters a storage outage | The account transaction retains private object keys for a bounded worker retry. A successful deletion removes its pending job. |
+| A persistent database needs schema changes | Use the Alembic history and a verified backup for the intended database. The current repository head is `0018_private_object_cleanup`. |
 
 [Document processing service](../backend/app/services/document_processing.py) [Database design](../docs/database-design.md) [Operations runbook](../docs/operations.md)

@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 from app.core.config import settings
 from app.core.security import get_current_user
 from app.db.session import get_db
-from app.infrastructure.cache import redis_cache
+from app.infrastructure.cache import invalidate_concept_lists, redis_cache
 from app.infrastructure.rate_limiter import enforce_rate_limit, expensive_limiter
 from app.models import Concept, ConceptPrerequisite, Course, Resource as ResourceModel, SyllabusRecord, SyllabusVersion, User
 from app.schemas.learning import Resource
@@ -182,8 +182,9 @@ async def upload_syllabus_source(
             processing_status="uploaded",
         )
         db.add(resource)
+        db.flush()
+        response = Resource.model_validate(resource)
         db.commit()
-        db.refresh(resource)
     except Exception:
         db.rollback()
         try:
@@ -192,7 +193,7 @@ async def upload_syllabus_source(
             logger.exception("Failed to remove uncommitted syllabus object: %s", source_key)
         raise
     redis_cache.delete(f"courses:{current_user.id}")
-    return Resource.model_validate(resource)
+    return response
 
 
 @router.post("/sources/{resource_id}/process", response_model=Resource)
@@ -401,12 +402,7 @@ def generate_concept_map_from_syllabus(
     if profile:
         _apply_profile_estimates(db, version, profile)
     db.commit()
-    redis_cache.delete(f"concepts:{current_user.id}:all")
-    redis_cache.delete(f"concepts:{current_user.id}:{source.course_id}")
-    redis_cache.delete(f"concepts:{current_user.id}:all:all-sources")
-    redis_cache.delete(f"concepts:{current_user.id}:{source.course_id}:all-sources")
-    redis_cache.delete(f"concepts:{current_user.id}:all:syllabus")
-    redis_cache.delete(f"concepts:{current_user.id}:{source.course_id}:syllabus")
+    invalidate_concept_lists(current_user.id, source.course_id)
     redis_cache.delete(f"courses:{current_user.id}")
     for concept in [*added, *reused]:
         db.refresh(concept)
@@ -514,10 +510,7 @@ def review_syllabus_roadmap_profile(
         },
     )
     db.commit()
-    redis_cache.delete(f"concepts:{current_user.id}:all:all-sources")
-    redis_cache.delete(f"concepts:{current_user.id}:{version.course_id}:all-sources")
-    redis_cache.delete(f"concepts:{current_user.id}:all:syllabus")
-    redis_cache.delete(f"concepts:{current_user.id}:{version.course_id}:syllabus")
+    invalidate_concept_lists(current_user.id, version.course_id)
     return _profile_response(version)
 
 
@@ -558,8 +551,5 @@ def review_syllabus_record(
         raise HTTPException(status_code=404, detail="Syllabus record not found")
     record.review_status = status
     db.commit()
-    redis_cache.delete(f"concepts:{current_user.id}:all:all-sources")
-    redis_cache.delete(f"concepts:{current_user.id}:{record.course_id}:all-sources")
-    redis_cache.delete(f"concepts:{current_user.id}:all:syllabus")
-    redis_cache.delete(f"concepts:{current_user.id}:{record.course_id}:syllabus")
+    invalidate_concept_lists(current_user.id, record.course_id)
     return {"id": record.id, "review_status": record.review_status}

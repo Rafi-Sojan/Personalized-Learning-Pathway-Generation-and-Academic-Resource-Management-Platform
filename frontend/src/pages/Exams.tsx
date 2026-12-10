@@ -1,18 +1,34 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
-import { useSearchParams } from 'react-router-dom'
+import { useLocation } from 'react-router-dom'
 import { QuestionReviewForm } from '../components/exams/QuestionReviewForm'
 import { SourceQuestionForm } from '../components/exams/SourceQuestionForm'
 import { getConcepts } from '../services/concepts'
-import { getCourses } from '../services/courses'
+import { useOwnedCourse } from '../hooks/useOwnedCourse'
 import { getExamFrequency, getExamPaperPdf, getExamQuestions, importExamPaperPdf, reviewExamQuestion, type QuestionReviewOptions } from '../services/exams'
-import type { Concept, Course, HistoricalFrequency, HistoricalQuestion, HistoricalQuestionEvidence } from '../types'
+import type { Concept, HistoricalFrequency, HistoricalQuestion, HistoricalQuestionEvidence } from '../types'
 
-/** Import past-paper PDFs and explore subject topic frequency across exam years. */
+const initialFilters = { fromYear: '', toYear: '', search: '', topicFilter: '', assessmentFilter: '', formatFilter: '' }
+type Filters = typeof initialFilters
+
+/** Keep general archive filters across subjects while discarding subject-specific drafts. */
 export function Exams() {
-  const [searchParams, setSearchParams] = useSearchParams()
-  const requestedCourseId = searchParams.get('course_id') ?? ''
-  const [courses, setCourses] = useState<Course[]>([])
-  const [courseId, setCourseId] = useState('')
+  const selection = useOwnedCourse()
+  const [filters, setFilters] = useState(initialFilters)
+
+  /** Update a shared archive filter while keeping the other criteria. */
+  function changeFilter(key: keyof Filters, value: string) {
+    setFilters((current) => ({ ...current, [key]: value }))
+  }
+  return <CourseExams key={selection.courseId} {...selection} filters={filters} changeFilter={changeFilter} />
+}
+
+/** Import papers and review evidence in a single subject workspace. */
+function CourseExams({ courses, courseId, selectCourse, courseError, loading: coursesLoading, filters, changeFilter }:
+  ReturnType<typeof useOwnedCourse> & { filters: Filters; changeFilter: (key: keyof Filters, value: string) => void }) {
+  const { fromYear, toYear, search, topicFilter, assessmentFilter, formatFilter } = filters
+  const { hash } = useLocation()
+  const fileInput = useRef<HTMLInputElement>(null)
+  const scrolledHash = useRef('')
   const [questions, setQuestions] = useState<HistoricalQuestion[]>([])
   const [concepts, setConcepts] = useState<Concept[]>([])
   const [frequency, setFrequency] = useState<HistoricalFrequency | null>(null)
@@ -21,12 +37,6 @@ export function Exams() {
   const [assessmentType, setAssessmentType] = useState('unknown')
   const [questionFormat, setQuestionFormat] = useState('unknown')
   const [partAIsQuiz, setPartAIsQuiz] = useState(true)
-  const [fromYear, setFromYear] = useState('')
-  const [toYear, setToYear] = useState('')
-  const [search, setSearch] = useState('')
-  const [topicFilter, setTopicFilter] = useState('')
-  const [assessmentFilter, setAssessmentFilter] = useState('')
-  const [formatFilter, setFormatFilter] = useState('')
   const [unitFilter, setUnitFilter] = useState('')
   const [visibleQuestions, setVisibleQuestions] = useState(100)
   const [file, setFile] = useState<File | null>(null)
@@ -39,50 +49,17 @@ export function Exams() {
   const [importError, setImportError] = useState('')
   const [manualImport, setManualImport] = useState(false)
   const requestSequence = useRef(0)
-  const activeCourseId = useRef('')
   const requestedArchiveScope = useRef('')
 
   /** Clear visible archive data and invalidate any response that belongs to an older scope. */
-  const invalidateArchiveView = useCallback((subjectChanged = false) => {
+  const invalidateArchiveView = useCallback(() => {
     requestSequence.current += 1
     requestedArchiveScope.current = ''
     setQuestions([])
-    if (subjectChanged) {
-      setConcepts([])
-      setUnitFilter('')
-      setImportError('')
-      setManualImport(false)
-    }
     setVisibleQuestions(100)
     setFrequency(null)
     setError('')
   }, [])
-
-  /** Load owned subjects and honor a valid course deep link before using a fallback. */
-  useEffect(() => {
-    getCourses().then((items) => {
-      setCourses(items)
-      const nextCourseId = items.some((course) => course.id === requestedCourseId) ? requestedCourseId : items[0]?.id ?? ''
-      if (activeCourseId.current !== nextCourseId) {
-        activeCourseId.current = nextCourseId
-        invalidateArchiveView(true)
-        setMessage('')
-      }
-      setCourseId(nextCourseId)
-      if (nextCourseId && nextCourseId !== requestedCourseId) setSearchParams({ course_id: nextCourseId }, { replace: true })
-    }).catch((reason) => setError(reason instanceof Error ? reason.message : 'Unable to load subjects'))
-  }, [invalidateArchiveView, requestedCourseId, setSearchParams])
-
-  /** Change the paper archive subject and retain that owned selection in the URL. */
-  function selectCourse(nextCourseId: string) {
-    if (activeCourseId.current !== nextCourseId) {
-      activeCourseId.current = nextCourseId
-      invalidateArchiveView(true)
-      setMessage('')
-    }
-    setCourseId(nextCourseId)
-    setSearchParams(nextCourseId ? { course_id: nextCourseId } : {}, { replace: true })
-  }
 
   /** Refresh the paper archive and aggregate topic-frequency view for active filters. */
   const refresh = useCallback(async () => {
@@ -124,6 +101,19 @@ export function Exams() {
   /** Reload the archive whenever the subject or filter inputs change. */
   useEffect(() => { void refresh() }, [refresh, refreshVersion])
 
+  /** Reveal linked evidence after the archive arrives, including rows past the first page. */
+  useEffect(() => {
+    if (!hash.startsWith('#question-') || scrolledHash.current === hash) return
+    const index = questions.findIndex((row) => '#question-' + row.id === hash)
+    if (index < 0) return
+    if (index >= visibleQuestions) {
+      setVisibleQuestions(index + 1)
+      return
+    }
+    document.getElementById(hash.slice(1))?.scrollIntoView()
+    scrolledHash.current = hash
+  }, [hash, questions, visibleQuestions])
+
   /** Save extracted rows or the supplied first transcription, then refresh the archive. */
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -143,37 +133,34 @@ export function Exams() {
       } : undefined
       const printedCourseCode = String(values.get('printed_course_code') ?? '').trim()
       const imported = await importExamPaperPdf(courseId, source.trim(), year ? Number(year) : null, file, assessmentType, questionFormat, partAIsQuiz, firstQuestion, printedCourseCode)
-      if (activeCourseId.current !== courseId) return
       const quizItems = imported.filter((question) => question.question_kind === 'quiz').length
       const mainQuestions = imported.length - quizItems
       setMessage(firstQuestion
         ? `Saved the first question from ${file.name} for review.`
         : `Imported ${mainQuestions} main questions and ${quizItems} quiz items from ${file.name}.`)
       setFile(null)
+      if (fileInput.current) fileInput.current.value = ''
       setYear('')
       setManualImport(false)
       setRefreshVersion((version) => version + 1)
       setPaperVersion((version) => version + 1)
     } catch (reason) {
-      if (activeCourseId.current === courseId) setImportError(reason instanceof Error ? reason.message : 'Unable to parse this paper')
+      setImportError(reason instanceof Error ? reason.message : 'Unable to parse this paper')
     } finally {
       setBusy(false)
     }
   }
 
   /** Refresh the current archive after a learner transcribes a missed source row. */
-  function sourceQuestionAdded(question: HistoricalQuestion) {
-    if (activeCourseId.current !== question.course_id) return
+  function sourceQuestionAdded() {
     setMessage('Missing question added and awaiting review.')
     setRefreshVersion((version) => version + 1)
   }
 
   /** Refresh the live filters after saving a decision for the active subject. */
   async function saveQuestionReview(question: HistoricalQuestion, status: 'verified' | 'rejected', options?: QuestionReviewOptions) {
-    if (activeCourseId.current !== question.course_id) return
     setMessage('')
     const reviewed = await reviewExamQuestion(question.id, status, options)
-    if (activeCourseId.current !== question.course_id) return
     setQuestions((rows) => rows.map((row) => row.id === reviewed.id ? reviewed : row))
     setMessage(status === 'verified' ? 'Question review saved.' : 'Question extraction rejected and excluded from historical evidence.')
     setRefreshVersion((version) => version + 1)
@@ -230,7 +217,7 @@ export function Exams() {
         <label>Assessment type<select value={assessmentType} onChange={(event) => setAssessmentType(event.target.value)}><option value="quiz">Quiz</option><option value="test">Test / CIE</option><option value="see">SEE</option><option value="assignment">Assignment</option><option value="lab">Lab</option><option value="practice">Practice</option><option value="unknown">Unknown</option></select></label>
         <label>Question format<select value={questionFormat} onChange={(event) => setQuestionFormat(event.target.value)}><option value="unknown">Unspecified / mixed</option><option value="objective">Objective</option><option value="short">Short answer</option><option value="long">Long answer</option><option value="numerical">Numerical</option><option value="coding">Coding</option><option value="practical">Practical</option></select></label>
         <label className="checkbox-label"><input type="checkbox" checked={partAIsQuiz} onChange={(event) => setPartAIsQuiz(event.target.checked)} /> Part A is the quiz section</label>
-        <label>PDF file<input required type="file" accept="application/pdf,.pdf" onChange={(event) => setFile(event.target.files?.[0] ?? null)} /></label>
+        <label>PDF file<input ref={fileInput} disabled={busy} required type="file" accept="application/pdf,.pdf" onChange={(event) => setFile(event.target.files?.[0] ?? null)} /></label>
         <label className="checkbox-label full-field"><input type="checkbox" checked={manualImport} onChange={(event) => setManualImport(event.target.checked)} /> Enter the first question manually</label>
         {manualImport && <fieldset className="form-grid full-field" disabled={busy}>
           <legend>First printed question</legend>
@@ -247,20 +234,20 @@ export function Exams() {
         <button className="primary" type="submit" disabled={!courseId || !file || busy}>{busy ? 'Parsing paper…' : 'Import paper'}</button>
         {importError && <p className="form-error full-field" role="alert">{importError}</p>}
       </form>
-      {!courses.length && <p className="empty-state">Add a subject before importing its papers.</p>}
+      {!coursesLoading && !courseError && !courses.length && <p className="empty-state">Add a subject before importing its papers.</p>}
     </section>
 
     <section className="panel">
       <div className="panel-heading"><div><span className="section-kicker">Subject analytics</span><h2>{frequency?.mapped_main_question_count ?? 0} mapped main questions · {frequency?.unmapped_main_question_count ?? 0} awaiting a topic · {frequency?.quiz_count ?? 0} quiz items</h2></div><span className="section-kicker">Verified syllabus-topic frequency</span></div>
       <div className="form-grid exam-filters" role="group" aria-label="Question filters">
         <label>Subject<select value={courseId} onChange={(event) => selectCourse(event.target.value)}>{courses.map((course) => <option key={course.id} value={course.id}>{course.code} · {course.title}</option>)}</select></label>
-        <label>From year<input type="number" min="1900" max="2100" value={fromYear} onChange={(event) => setFromYear(event.target.value)} placeholder="All years" /></label>
-        <label>Through year<input type="number" min="1900" max="2100" value={toYear} onChange={(event) => setToYear(event.target.value)} placeholder="Latest" /></label>
-        <label>Find in question text<input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search the archive" /></label>
-        <label>Topic<input value={topicFilter} onChange={(event) => setTopicFilter(event.target.value)} placeholder="Mapped topic" /></label>
+        <label>From year<input type="number" min="1900" max="2100" value={fromYear} onChange={(event) => changeFilter('fromYear', event.target.value)} placeholder="All years" /></label>
+        <label>Through year<input type="number" min="1900" max="2100" value={toYear} onChange={(event) => changeFilter('toYear', event.target.value)} placeholder="Latest" /></label>
+        <label>Find in question text<input value={search} onChange={(event) => changeFilter('search', event.target.value)} placeholder="Search the archive" /></label>
+        <label>Topic<input value={topicFilter} onChange={(event) => changeFilter('topicFilter', event.target.value)} placeholder="Mapped topic" /></label>
         <label>Syllabus unit<select value={unitFilter} onChange={(event) => setUnitFilter(event.target.value)}><option value="">All units</option>{unitLabels.map((unit) => <option key={unit} value={unit}>Unit {unit}</option>)}</select></label>
-        <label>Assessment type<select value={assessmentFilter} onChange={(event) => setAssessmentFilter(event.target.value)}><option value="">All types</option><option value="quiz">Quiz</option><option value="test">Test / CIE</option><option value="see">SEE</option><option value="assignment">Assignment</option><option value="lab">Lab</option><option value="practice">Practice</option><option value="unknown">Unknown</option></select></label>
-        <label>Question format<select value={formatFilter} onChange={(event) => setFormatFilter(event.target.value)}><option value="">All formats</option><option value="objective">Objective</option><option value="short">Short answer</option><option value="long">Long answer</option><option value="numerical">Numerical</option><option value="coding">Coding</option><option value="practical">Practical</option><option value="unknown">Unknown</option></select></label>
+        <label>Assessment type<select value={assessmentFilter} onChange={(event) => changeFilter('assessmentFilter', event.target.value)}><option value="">All types</option><option value="quiz">Quiz</option><option value="test">Test / CIE</option><option value="see">SEE</option><option value="assignment">Assignment</option><option value="lab">Lab</option><option value="practice">Practice</option><option value="unknown">Unknown</option></select></label>
+        <label>Question format<select value={formatFilter} onChange={(event) => changeFilter('formatFilter', event.target.value)}><option value="">All formats</option><option value="objective">Objective</option><option value="short">Short answer</option><option value="long">Long answer</option><option value="numerical">Numerical</option><option value="coding">Coding</option><option value="practical">Practical</option><option value="unknown">Unknown</option></select></label>
       </div>
       <small>These filters apply to both the searchable archive and the verified frequency evidence.</small>
       {loading && <p aria-live="polite">Updating subject statistics…</p>}
@@ -299,6 +286,6 @@ export function Exams() {
       {questions.length > visibleQuestions && <button type="button" className="secondary" onClick={() => setVisibleQuestions((count) => count + 100)}>Show more questions</button>}
     </section>
     {message && <p role="status">{message}</p>}
-    {error && <p className="form-error" role="alert">{error}</p>}
+    {(courseError || error) && <p className="form-error" role="alert">{courseError || error}</p>}
   </main>
 }

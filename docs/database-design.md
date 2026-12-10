@@ -1,9 +1,9 @@
 # Database Design Specification
 
 **Document ID:** ILR-DB-001
-**Version:** 3.1
+**Version:** 3.2
 **Status:** Implementation-complete development baseline
-**Last reviewed:** 2026-11-25
+**Last reviewed:** 2026-12-11
 
 ## 1. Authority and persistence
 
@@ -37,6 +37,7 @@ Users own courses. A course may carry an RVCE `program_code`, `scheme_year`, and
 - Migration `0017_nullable_exam_year` allows a null exam year on historical questions. Existing years and source identities are preserved. The downgrade requires all retained rows to have years so an undated question cannot acquire an invented date.
 - `BE-UNMAPPED` RVCE first-year rows are excluded from learner catalog and enrollment queries. An administrator must map the record to an RVCE program before approval; duplicate branch identities are rejected.
 - Account deletion removes plan children, progress and attempts, historical questions, syllabus records, mappings, prerequisites, resources, concepts, syllabus versions, courses, audit actor rows, and the user in dependency-safe order. Surviving mapping reviews by the deleted user are anonymized.
+- Revision `0018_private_object_cleanup` adds the independent `private_object_cleanup` table. Account deletion records each upload and processed-object key in the transaction that deletes its resource. Old resource rows without an explicit processed key use `processed/{resource_id}.txt`. The queue has an opaque primary key, creation time, storage failure count and an index on `(next_attempt_at, id)`. A future timestamp reserves a retry or an active lease. A null timestamp parks a job for operator recovery. Acknowledgement removes the row. A downgrade requires an empty queue and does not modify existing learner tables.
 
 ## 4. RVCE syllabus records
 

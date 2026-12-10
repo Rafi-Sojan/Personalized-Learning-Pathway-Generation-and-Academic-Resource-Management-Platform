@@ -20,6 +20,7 @@ function scopeLabel(course: Course) {
 /** Create learner-owned RVCE subject workspaces and optionally attach their first syllabus copy. */
 export function Courses() {
   const [courses, setCourses] = useState<Course[]>([])
+  const [courseError, setCourseError] = useState('')
   const [catalog, setCatalog] = useState<RvceCatalog | null>(null)
   const [programCode, setProgramCode] = useState('')
   const [semester, setSemester] = useState(1)
@@ -38,14 +39,16 @@ export function Courses() {
   /** Load both the user's workspaces and the controlled RVCE branch/scheme manifest. */
   useEffect(() => {
     let active = true
-    Promise.all([getCourses(), getRvceCatalog()]).then(([items, manifest]) => {
+    getCourses().then((items) => { if (active) setCourses(items) }).catch((reason) => {
+      if (active) setCourseError(reason instanceof Error ? reason.message : 'Unable to load subjects')
+    }).finally(() => { if (active) setLoading(false) })
+    getRvceCatalog().then((manifest) => {
       if (!active) return
-      setCourses(items)
       setCatalog(manifest)
       setProgramCode((current) => current || manifest.program_schemes[0]?.code || '')
     }).catch((reason) => {
       if (active) setError(reason instanceof Error ? reason.message : 'Unable to load subject setup')
-    }).finally(() => { if (active) setLoading(false) })
+    })
     return () => { active = false }
   }, [])
 
@@ -81,17 +84,19 @@ export function Courses() {
       // The course is durable even if its optional document fails. Clearing now
       // prevents a retry from submitting a duplicate subject instead of using its link.
       clearSubjectForm()
-      if (selectedSyllabus) {
-        try {
-          await uploadSyllabusSource(created.id, selectedSyllabus)
-        } catch (reason) {
-          setError(`Subject created, but the syllabus copy was not attached: ${reason instanceof Error ? reason.message : 'upload failed'}`)
-          setCourses(await getCourses())
-          return
-        }
+      setCourses((current) => [...current.filter((course) => course.id !== created.id), created])
+      try {
+        if (selectedSyllabus) await uploadSyllabusSource(created.id, selectedSyllabus)
+        setMessage(selectedSyllabus ? 'Subject and syllabus copy added. Continue to extraction and topic review.' : 'Subject added. You can attach its syllabus copy now or later.')
+      } catch (reason) {
+        setError(`Subject created, but the syllabus copy was not attached: ${reason instanceof Error ? reason.message : 'upload failed'}`)
       }
-      setCourses(await getCourses())
-      setMessage(selectedSyllabus ? 'Subject and syllabus copy added. Continue to extraction and topic review.' : 'Subject added. You can attach its syllabus copy now or later.')
+      try {
+        setCourses(await getCourses())
+        setCourseError('')
+      } catch (reason) {
+        setCourseError(reason instanceof Error ? reason.message : 'Unable to refresh subjects')
+      }
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'Unable to add subject')
     } finally {
@@ -116,7 +121,7 @@ export function Courses() {
           <label className="full-field">Description <span className="optional-label">optional</span><textarea rows={3} maxLength={2000} value={description} onChange={(event) => setDescription(event.target.value)} placeholder="Personal notes about this subject" /></label>
           <label className="full-field">Syllabus PDF <span className="optional-label">optional now</span><input ref={fileInput} type="file" accept="application/pdf,.pdf" onChange={(event) => setSyllabusFile(event.target.files?.[0] ?? null)} /></label>
         </div>
-        <div className="action-row"><button className="primary" type="submit" disabled={busy || !catalog || !availableSchemes.length}>{busy ? 'Adding subject…' : syllabusFile ? 'Add subject and syllabus' : 'Add subject'}</button></div>
+        <div className="action-row"><button className="primary" type="submit" disabled={loading || busy || !catalog || !availableSchemes.length}>{busy ? 'Adding subject…' : syllabusFile ? 'Add subject and syllabus' : 'Add subject'}</button></div>
       </form>
       {message && <p role="status" className="mapping-status">{message} {createdCourseId && <Link to={`/syllabus?course_id=${encodeURIComponent(createdCourseId)}`}>Open syllabus workflow</Link>}</p>}
       {error && <p className="form-error" role="alert">{error} {createdCourseId && <Link to={`/syllabus?course_id=${encodeURIComponent(createdCourseId)}`}>Open the created subject</Link>}</p>}
@@ -130,7 +135,8 @@ export function Courses() {
         <div className="course-meta"><span>{scopeLabel(course)}</span><span>{course.concept_count} mapped topics</span><span>{syllabusLabel(course)}</span></div>
         <div className="course-actions"><Link to={`/syllabus?course_id=${encodeURIComponent(course.id)}`}>{course.syllabus_source_count ? 'Manage syllabus' : 'Add syllabus'}</Link><Link to={`/concepts?course_id=${encodeURIComponent(course.id)}`}>Concept map</Link><Link to={`/exams?course_id=${encodeURIComponent(course.id)}`}>Question papers</Link></div>
       </article>)}</div>
-      {!loading && !courses.length && <p className="empty-state">No subjects yet. Use the form above to create a private subject workspace, or add approved records from the verified RVCE catalog.</p>}
+      {courseError && <p className="form-error" role="alert">{courseError}</p>}
+      {!loading && !courseError && !courses.length && <p className="empty-state">No subjects yet. Use the form above to create a private subject workspace, or add approved records from the verified RVCE catalog.</p>}
     </section>
   </main>
 }

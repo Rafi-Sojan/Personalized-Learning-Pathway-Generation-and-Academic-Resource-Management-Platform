@@ -22,6 +22,11 @@ _SOLUTION_MASTHEAD = re.compile(
     r"[-:–—(\s]*(?:scheme\s*(?:and|&)\s*solutions?|solutions?)\)?\s*$",
     re.I,
 )
+_SCHEME_TITLE = re.compile(
+    r"^(?:improvement\s+)?(?:CIE|TEST|SEE)(?:\s*[-–—]?\s*(?:I{1,3}|[1-3]))?\s*[-:–—]\s*"
+    r"scheme(?:\s*\(open\s+book\))?$",
+    re.I | re.MULTILINE,
+)
 _SCRUTINY_MASTHEAD = re.compile(
     r"^(?:scrutiny\s*(?:and|&)\s*evaluation\s+of\s+(?:(?:cie|see)\s+)?question\s+paper|"
     r"question\s+paper\s+scrutiny\s+(?:report|form|checklist)|to be filled by the scrutinizer)\s*[:.]?$",
@@ -204,6 +209,10 @@ def _has_solution_page_heading(page_text: str) -> bool:
     first_block = " ".join(lines[:40])
     if sum(bool(check.search(first_block)) for check in _SCRUTINY_CHECKS) >= 2:
         return True
+    if (any(re.fullmatch(r"to be filled by the scrutinizer\s*:?", line, re.I) for line in lines[:40])
+            and re.search(r"\brubrics\s+points\b", first_block, re.I)):
+        return True
+    heading_lines = []
     for line in lines[:18]:
         # A Part can immediately precede the heading on an answer sheet.
         # A numbered prompt prevents a later prose mention from excluding it.
@@ -211,6 +220,38 @@ def _has_solution_page_heading(page_text: str) -> bool:
             break
         if (_SOLUTION_PAGE_HEADING.match(line) or _SOLUTION_MASTHEAD.fullmatch(line)
                 or _SCRUTINY_MASTHEAD.fullmatch(line)):
+            return True
+        heading_lines.append(line)
+    # Some PDFs emit the assessment, colon, and scheme title on separate lines.
+    return bool(_SCHEME_TITLE.search("\n".join(heading_lines)))
+
+
+def _is_worked_copy(page: str, original: str) -> bool:
+    """Recognize a worked answer sheet reusing the closed paper's dated masthead and prompt."""
+    if "?" in page:
+        return False
+    candidate = " ".join(page.lower().split())
+    original_text = " ".join(original.lower().split())
+    header, separator, _ = candidate.partition("answer all questions")
+    original_header, original_separator, original_body = original_text.partition("answer all questions")
+    if (not separator or not original_separator or header != original_header or "course" not in header
+            or not re.search(r"\bdate\s*:[^:]{0,32}\b20\d{2}\b", header)):
+        return False
+
+    # Require independent numbered worked calculations and itemized grading lines.
+    worked_numbers = re.findall(
+        r"^[ \t]*([1-9]\d{0,2})[.)]?[ \t]+[^\n]{1,180}?=[ \t]*[\d.,]+[ \t]*[+*/×÷-][ \t]*[\d.,]+[ \t]*=[ \t]*\d",
+        page, re.M,
+    )
+    if len(set(worked_numbers)) < 2:
+        return False
+    if sum(len(re.findall(r"\b\d{1,2}[ \t]*m\b", line, re.I)) >= 2 for line in page.splitlines()) < 2:
+        return False
+    # A labelled instruction must also be repeated verbatim, up through its colon.
+    for line in page.lower().splitlines():
+        prompt, colon, _ = " ".join(line.split()).partition(":")
+        if (colon and len(prompt.split()) >= 7 and re.match(r"^(?:\d{1,3}|[a-h])[.)] ", prompt)
+                and f" {prompt}: " in f" {original_body} "):
             return True
     return False
 
@@ -228,6 +269,9 @@ def _question_start(
     decimal_label: bool = False, previous_subpart: str | None = None,
 ) -> _QuestionStart | None:
     """Recognize RVCE table numbering, decimal quiz items, and continued subparts."""
+    if re.match(r"^(?:\d{1,3}\.){3}\d{1,3}\b", line):
+        # Dotted addresses in a routing table belong to the enclosing prompt.
+        return None
     if (table_label or decimal_label) and current_part == "A" and re.fullmatch(r"\d{1,3}\.\d{1,3}", line):
         return _QuestionStart(line, None, "")
     if table_label and last_number and current_part == "B" and re.fullmatch(r"[a-hA-H]", line):
@@ -269,7 +313,7 @@ def _clean_prompt_line(line: str, *, table_layout: bool = False) -> tuple[str, f
     figure = _FIGURE_CAPTION.match(compact)
     if figure:
         return "", float(figure.group(1)) if figure.group(1) and not table_layout else None
-    if table_layout:
+    if table_layout or re.fullmatch(r"0\s*x\s*(?:[0-9a-f]{2}\s+){3,}[0-9a-f]{2}", compact, re.I):
         return compact, None
     column_only = _COLUMN_ONLY_MARKS.match(compact)
     if column_only:
@@ -307,6 +351,26 @@ def _aligned_single_mark(line: str, columns: tuple[float, float, float], page_wi
     # Keep the mark strictly closer to M than to the neighboring BT column.
     margin = min(page_width * 0.025, (columns[1] - columns[0]) / 2)
     return mark if abs(mark.start(1) - columns[0]) < margin else None
+
+
+def _wrapped_cie_mark(
+    lines: list[str], first: int, stop: int, columns: tuple[float, float, float],
+) -> float | None:
+    """Read a single grading triplet beside the first wrapped line between two row labels."""
+    if first + 1 >= stop or not re.search(r"[A-Za-z]$", lines[first].rstrip()):
+        return None
+    continuation = lines[first + 1]
+    indent = len(continuation) - len(continuation.lstrip())
+    label_indent = len(lines[first]) - len(lines[first].lstrip())
+    if indent < label_indent + 2 or not re.match(r"[a-z]{2}", continuation.lstrip()):
+        return None
+    match = _TABLE_MARKS.search(continuation)
+    margin = min(columns[1] - columns[0], columns[2] - columns[1]) / 2
+    if match is None or any(abs(match.start(i) - x) >= margin for i, x in enumerate(columns, 1)):
+        return None
+    if any(_TABLE_MARKS.search(line) or _IGNORED_SEPARATOR.fullmatch(line) for line in lines[first + 2:stop]):
+        return None
+    return float(match.group(1))
 
 
 def _rejoin_detached_table_subparts(
@@ -368,6 +432,8 @@ def parse_question_records(
     question_in_table = False
     last_major_number: str | None = None
     current_paper_identity: str | None = None
+    cie_title_page = ""
+    ended_with_outcomes = False
     in_solution_pages = False
     awaiting_part_after_instructions = False
     decimal_quiz_labels = False
@@ -412,12 +478,20 @@ def parse_question_records(
         has_solution_header = _has_solution_page_heading(page_text)
         paper_identity = _question_paper_identity(page_text)
         has_question_header = paper_identity is not None
+        worked_copy = (ended_with_outcomes and cie_title_page and paper_identity == current_paper_identity
+                       and _is_worked_copy(page_text, cie_title_page))
+        ended_with_outcomes = False
+        if worked_copy:
+            # Exclude the corroborated page only. Later papers need no special restart.
+            continue
         if has_solution_header:
             flush_question()
+            cie_title_page = ""
             in_solution_pages = True
             waiting_for_option_number = False
             continue
         if has_question_header:
+            cie_title_page = page_text if paper_identity and paper_identity.startswith("cie:") else ""
             # A CIE/SEE masthead frequently repeats on a continuation page.
             # Preserve the open question only when the page identifies the
             # same paper; an identifier such as CIE 2 must remain a boundary.
@@ -444,6 +518,7 @@ def parse_question_records(
         page_lines = page_text.splitlines()
         page_width = max((len(line.rstrip()) for line in page_lines), default=0)
         marks_columns = _table_marks_columns(page_lines, page_width) if page_in_table else None
+        label_index: int | None = None
         for line_index, raw_line in enumerate(page_lines):
             table_marks = None
             if page_in_table:
@@ -471,6 +546,7 @@ def parse_question_records(
                     see_table_marks.append(table_marks)
                 continue
             if _QUESTION_AREA_STOP.match(line):
+                ended_with_outcomes = bool(re.match(r"^course\s+outcomes?\b", line, re.I))
                 flush_question()
                 break
             if _INSTRUCTIONS_HEADER.match(line):
@@ -485,6 +561,7 @@ def parse_question_records(
                 if part == current_part and current_number is not None and part_label is None:
                     continue
                 flush_question()
+                label_index = None
                 current_part = part
                 # A standalone `a` through `h` is only meaningful after a
                 # major number in this same printed section. Do not carry a
@@ -567,7 +644,11 @@ def parse_question_records(
             ):
                 start = None
             if start:
+                if (table_label and start.number and current_number and current_marks is None and label_index is not None
+                        and marks_columns and current_assessment == "test" and current_part in {"A", "B"}):
+                    current_marks = _wrapped_cie_mark(page_lines, label_index, line_index, marks_columns)
                 flush_question()
+                label_index = line_index if table_label and start.remainder else None
                 current_number = start.number
                 current_subpart = start.subpart
                 question_page = current_page

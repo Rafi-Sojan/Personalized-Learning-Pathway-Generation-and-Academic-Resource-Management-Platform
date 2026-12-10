@@ -439,11 +439,12 @@ class ConceptMatcher:
         prompt_key, prompt_tokens = _bounded_prompt(prompt, self.config.max_prompt_tokens)
         if not prompt_tokens:
             return ConceptMatch("no_evidence", None, "Unmapped", None, None, (), "The question contains no meaningful matching terms.")
-        candidates = self.rank(prompt)
+        ranked = self.rank(prompt, top_k=max(2, self.config.top_k))
+        candidates = ranked[:self.config.top_k]
         if not candidates:
             return ConceptMatch("no_evidence", None, "Unmapped", None, None, (), "No syllabus wording was found in the question.")
-        best = candidates[0]
-        runner_up = candidates[1].score if len(candidates) > 1 else 0.0
+        best = ranked[0]
+        runner_up = ranked[1].score if len(ranked) > 1 else 0.0
         margin = round(best.score - runner_up, 4)
         required_margin = (
             self.config.high_confidence_margin

@@ -32,7 +32,11 @@ export function RvceCatalog() {
 
   /** Load the exact approved records before enabling semester enrollment. */
   useEffect(() => {
-    if (!program || !scheme || !schemes.includes(scheme)) {
+    setMessage('')
+    setEnrolledCourseIds([])
+    setSubmitError('')
+    if (!activeProgram || !schemes.includes(scheme)) {
+      setCoursesLoading(false)
       setAvailableCourses([])
       setLoadedScope('')
       return
@@ -43,7 +47,6 @@ export function RvceCatalog() {
     setAvailableCourses([])
     setLoadedScope('')
     setCoursesLoading(true)
-    setSubmitError('')
     getRvceCourses(program, scheme, semester).then((items) => {
       if (active) {
         setAvailableCourses(items)
@@ -53,7 +56,7 @@ export function RvceCatalog() {
       if (active) setSubmitError(cause instanceof Error ? cause.message : 'Could not load approved courses.')
     }).finally(() => { if (active) setCoursesLoading(false) })
     return () => { active = false }
-  }, [program, scheme, semester, schemes, selectedScope])
+  }, [program, scheme, semester, schemes, selectedScope, activeProgram])
 
   /** Enroll all approved rows in the chosen scope and expose their new workspaces. */
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -82,9 +85,9 @@ export function RvceCatalog() {
     <section className="panel roadmap-controls">
       <form onSubmit={submit}>
         <div className="form-grid">
-          <label>RVCE branch<select value={program} onChange={(event) => setProgram(event.target.value)}>{data.program_schemes.map((entry) => <option key={entry.code} value={entry.code}>{entry.name} ({entry.code})</option>)}</select></label>
-          <label>Semester<select value={semester} onChange={(event) => setSemester(Number(event.target.value))}>{[1, 2, 3, 4, 5, 6, 7, 8].map((value) => <option key={value} value={value}>Semester {value}</option>)}</select></label>
-          <label>Scheme<select value={scheme} onChange={(event) => setScheme(Number(event.target.value))} disabled={!schemes.length}>{schemes.map((value) => <option key={value} value={value}>{value} scheme</option>)}</select></label>
+          <label>RVCE branch<select disabled={busy} value={program} onChange={(event) => setProgram(event.target.value)}>{data.program_schemes.map((entry) => <option key={entry.code} value={entry.code}>{entry.name} ({entry.code})</option>)}</select></label>
+          <label>Semester<select disabled={busy} value={semester} onChange={(event) => setSemester(Number(event.target.value))}>{[1, 2, 3, 4, 5, 6, 7, 8].map((value) => <option key={value} value={value}>Semester {value}</option>)}</select></label>
+          <label>Scheme<select value={scheme} onChange={(event) => setScheme(Number(event.target.value))} disabled={busy || !schemes.length}>{schemes.map((value) => <option key={value} value={value}>{value} scheme</option>)}</select></label>
         </div>
         <div className="catalog-summary">
           <span className="section-kicker">Approved records in this scope</span>

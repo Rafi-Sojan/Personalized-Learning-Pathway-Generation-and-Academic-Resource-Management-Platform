@@ -11,7 +11,7 @@ groups:
           description: The Prometheus scrape target has been unavailable for five minutes.
 
       - alert: LearningRoadmapApiServerErrors
-        expr: sum(rate(roadmap_http_responses_total{status=~"5.."}[5m])) / clamp_min(sum(rate(roadmap_http_requests_total[5m])), 1) > 0.05
+        expr: sum(rate(roadmap_http_responses_total{job="learning-roadmap-api",status=~"5.."}[5m])) / sum(rate(roadmap_http_responses_total{job="learning-roadmap-api"}[5m])) > 0.05
         for: 10m
         labels:
           severity: warning

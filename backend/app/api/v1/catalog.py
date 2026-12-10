@@ -1,5 +1,4 @@
 import json
-from pathlib import Path
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, status
 from pydantic import BaseModel, Field
@@ -11,7 +10,7 @@ from app.db.session import get_db
 from app.infrastructure.cache import redis_cache
 from app.models import Course, RvceSyllabusCourse, SyllabusVersion, User
 from app.schemas.rvce import RvceEnrollmentRequest, RvceEnrollmentResponse, RvceSyllabusCourseCreate, RvceSyllabusCourseResponse
-from app.services.rvce_catalog import get_rvce_catalog
+from app.services.rvce_catalog import get_rvce_catalog, get_source_manifest
 from app.services.audit import record_event
 
 
@@ -20,8 +19,7 @@ router = APIRouter()
 
 def _validate_source_provenance(source_filename: str, source_page: int, source_checksum: str, source_url: str) -> None:
     """Require an import to identify a page in an inventoried, unchanged RVCE PDF."""
-    manifest_path = Path(__file__).resolve().parents[4] / "database" / "rvce_source_documents.json"
-    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    manifest = get_source_manifest()
     source = next((item for item in manifest["documents"] if item["relative_path"] == source_filename), None)
     official_url = manifest["source_url"]
     if source is None or source["sha256"].lower() != source_checksum.lower():

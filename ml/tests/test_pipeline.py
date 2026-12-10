@@ -423,6 +423,178 @@ def test_topic_similarity_rewards_complete_concept_matches() -> None:
     assert topic_similarity(prompt, "Distance Vector Routing") > topic_similarity(prompt, "Routing")
 
 
+def test_routing_table_addresses_stay_with_the_printed_question() -> None:
+    """A dotted address at the start of a line is data inside the prompt."""
+    text = """[[PAGE 1]]
+CIE 2: Question Paper
+PART A
+1.1 Define a subnet. (2 marks)
+PART B
+1b Select the route using these entries:
+192.0.2.0/25 interface 0
+192.0.2.128/25 interface 1
+198.51.100.1 is the destination. (5 marks)
+2. Explain the default route. (3 marks)
+"""
+    for layout in (False, True):
+        rows = parse_question_records(text, table_layout=layout)
+        assert [(row.question_number, row.subpart) for row in rows] == [("1.1", None), ("1", "b"), ("2", None)]
+        assert "192.0.2.0/25 interface 0 192.0.2.128/25 interface 1" in rows[1].prompt
+        if not layout:
+            assert rows[1].marks == 5
+
+
+def test_scheme_title_and_numbered_scrutiny_sheet_stay_out_of_questions() -> None:
+    """Preserve the two genuine papers around the scheme and the signed rubric."""
+    text = """[[PAGE 1]]
+IMPROVEMENT CIE : Question Paper
+1. Describe the allocation scheme. (4 marks)
+[[PAGE 2]]
+IMPROVEMENT CIE : SCHEME
+1. Award one point for the diagram.
+[[PAGE 3]]
+2. Award the remaining points for the explanation.
+[[PAGE 4]]
+CIE 2: Question Paper
+1. Define a checksum. (2 marks)
+[[PAGE 5]]
+Course handling Faculties:
+Name: Signature
+1. First reviewer
+2. Second reviewer
+To be filled by the Scrutinizer:
+Rubrics Points
+1 Timely submission of the question paper 10
+[[PAGE 6]]
+CIE 3: Question Paper
+1. Explain error detection. (5 marks)
+"""
+    rows = parse_question_records(text)
+    assert [(row.source_page, row.marks) for row in rows] == [(1, 4), (4, 2), (6, 5)]
+
+
+def test_split_open_book_scheme_title_excludes_the_following_answer_pages() -> None:
+    """PDFs can emit each word of the assessment masthead on its own line."""
+    text = """[[PAGE 1]]
+CIE-II
+:
+Scheme
+(Open
+Book)
+1. Award four points for the calculation.
+[[PAGE 2]]
+2. Award six points for the explanation.
+[[PAGE 3]]
+CIE 3: Question Paper
+1. Describe an open book scheme. (5 marks)
+"""
+    rows = parse_question_records(text)
+    assert [(row.source_page, row.marks) for row in rows] == [(3, 5)]
+
+
+def test_hex_packet_bytes_do_not_supply_marks_or_start_inner_subparts() -> None:
+    """The final byte of a packet dump is input to the question."""
+    text = """[[PAGE 2]]
+Semester End Examination
+PART B
+7 a Interpret the following packet from this network:
+192.0.2.0/24
+0 x 45 00 00 58 00 03 00 00 30 06 58 50 7C 4E 08 03 B4 0E 0F 09
+a) Is the header complete?
+b) Is the length consistent?
+c) Give the destination address. (8 marks)
+b Explain the header fields. (4 marks)
+"""
+    rows = parse_question_records(text)
+    assert [(row.question_number, row.subpart, row.marks) for row in rows] == [("7", "a", 8), ("7", "b", 4)]
+    assert "0E 0F 09 a) Is the header complete? b) Is the length consistent?" in rows[0].prompt
+
+
+def test_cie_wrap_recovers_only_a_single_aligned_grading_triplet() -> None:
+    """A wrapped prompt can carry its mark below its label between two printed rows."""
+    lines = [
+        "[[PAGE 3]]", "CIE 1: Question Paper", "PART B",
+        "1a   Explain the model.".ljust(80) + "4    2    1",
+        "1b   Decide whether the estimates are",
+        "     dependent and justify the result.".ljust(80) + "6    3    2",
+        "2    Describe the sampling method.".ljust(80) + "8    2    2",
+        "3    Give the bounds that are",
+        "     applicable to this model.".ljust(80) + "5    2    2",
+        "     in the second experiment.".ljust(80) + "7    2    2",
+        "4    Explain the observations.".ljust(80) + "4    2    2",
+        "5    Interpret the following",
+        "     measurements.".ljust(45) + "9    3    2",
+        "6    Describe the measurements.".ljust(80) + "2    2    2",
+        "7    State the intervals that are",
+        "[[PAGE 4]]",
+        "     supported by the data.".ljust(80) + "4    2    2",
+        "8    Explain the alternative.".ljust(80) + "6    3    1",
+        "9    Describe the conclusion.".ljust(80) + "8    3    2",
+    ]
+    rows = parse_question_records("\n".join(lines), table_layout=True)
+    assert [(q.question_number, q.subpart, q.marks) for q in rows] == [
+        ("1", "a", 4), ("1", "b", 6), ("2", None, 8), ("3", None, None),
+        ("4", None, 4), ("5", None, None), ("6", None, 2), ("7", None, None),
+        ("8", None, 6), ("9", None, 8),
+    ]
+    assert rows[1].prompt == "Decide whether the estimates are dependent and justify the result."
+
+
+def test_worked_copy_under_repeated_question_masthead_requires_paired_paper_evidence() -> None:
+    """Exclude a scored answer copy and its tail, retaining genuine papers with similar features."""
+    header = "CIE-I : Question Paper\nCourse: Computing (CS123AB)\nDate: Apr 2025\nAnswer all questions"
+    shared = "b. Identify the two output signals shown in the following trace:"
+    questions = "1. What is the total delay? (2 marks)\nPART B\n2a Explain the diagram. (4 marks)\n" + shared
+    closed = "[[PAGE 2]]\nCourse Outcomes\nCO1 Measure delay."
+    key = (
+        "1 Total delay=4+6=10 ms\n2 Total time=4*6=24 seconds\nPART B\n"
+        "1. Diagram 2M, timing 3M\n2a Axes: 2M, explanation: 4M\n" + shared + "\nInput and clock"
+    )
+    tail = "[[PAGE 4]]\nCO2 Describe timing.\nL1 L2 CO1 CO2\nMarks 2 4 2 4"
+    following = "[[PAGE 5]]\nCIE-II : Question Paper\n1. Define latency. (2 marks)"
+
+    def replay(intervening: str, repeated_header: str, candidate: str, layout: bool) -> set[int | None]:
+        """Return source pages emitted through the normal question-record parser."""
+        text = "\n".join(("[[PAGE 1]]", header, questions, intervening, "[[PAGE 3]]",
+                          repeated_header, candidate, tail, following))
+        return {row.source_page for row in parse_question_records(text, table_layout=layout)}
+
+    for layout in (False, True):
+        assert replay(closed, header, key, layout) == {1, 5}
+        # An open paper, a different sitting, or a different labelled prompt breaks the pairing.
+        assert 3 in replay("[[PAGE 2]]\nContinue below.", header, key, layout)
+        assert 3 in replay(closed, header.replace("Apr", "May"), key, layout)
+        assert 3 in replay(closed, header, key.replace("output signals", "control signals"), layout)
+        # A genuine repeated paper can include worked examples and component marks.
+        assert 3 in replay(closed, header, key + "\n3. What happens if the clock doubles?", layout)
+        assert 3 in replay(closed, header, key.replace("2M", "units"), layout)
+        assert 3 in replay(closed, header, key.replace("=4*6=24", "is twenty-four"), layout)
+        assert 3 in replay(closed, header, questions, layout)
+
+
+def test_quiz_paper_restarts_after_scheme_and_skips_its_answered_copy() -> None:
+    """An explicit test title can resume questions after either kind of answer segment."""
+    header = "CIE - II: Test and Quiz Paper\nCourse & Code: Computing (CS123AB)\nDate: July 2024"
+    prompts = [
+        "1 Determine the signal period for the first recorded output.",
+        "2 Calculate the delay between the two successive inputs.",
+        "3 State the value stored in the indicated register.",
+    ]
+    paper = "\n".join([header, "PART A", *prompts])
+    answered = "\n".join([header, "PART A", *(f"{q}\nAns: {n} ms" for n, q in enumerate(prompts, 1))])
+    text = "\n".join(["[[PAGE 1]]", "CIE - I: Scheme", "1. Award points for the diagram.",
+                      "[[PAGE 2]]", paper, "[[PAGE 3]]", "BT LEVELS L1 L2 L3 L4 L5 L6",
+                      "[[PAGE 4]]", answered, "[[PAGE 5]]", "2. Explanation of the calculation.",
+                      "[[PAGE 6]]", "Improvement Test and Quiz Paper", "PART A", prompts[0]])
+    for layout in (False, True):
+        rows = parse_question_records(text, table_layout=layout)
+        assert [(q.source_page, q.question_number, q.assessment_type) for q in rows] == [
+            (2, "1", "test"), (2, "2", "test"), (2, "3", "test"), (6, "1", "test"),
+        ]
+        blanks = text.replace("Ans: 1 ms", "Ans: ____").replace("Ans: 2 ms", "Ans: ____")
+        assert any(q.source_page == 4 for q in parse_question_records(blanks, table_layout=layout))
+
+
 def test_rvce_catalog_has_provenance_and_normalized_program_codes() -> None:
     """Check the RVCE catalog includes source authority and unique program identities."""
     catalog = load_rvce_catalog()

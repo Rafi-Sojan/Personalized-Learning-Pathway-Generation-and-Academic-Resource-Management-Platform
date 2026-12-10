@@ -45,6 +45,7 @@ export function StudyRoadmap() {
   const [items, setItems] = useState<RoadmapItem[]>([])
   const [error, setError] = useState<string | null>(null)
   const [message, setMessage] = useState('')
+  const [restoring, setRestoring] = useState(true)
   const [busy, setBusy] = useState(false)
 
   const scopeGroups = useMemo(() => {
@@ -88,7 +89,7 @@ export function StudyRoadmap() {
       setMessage('Loaded your latest active roadmap and saved session progress.')
     }).catch((reason) => {
       if (active) setError(reason instanceof Error ? reason.message : 'Unable to load the active roadmap')
-    })
+    }).finally(() => { if (active) setRestoring(false) })
     return () => { active = false }
   }, [])
 
@@ -161,17 +162,21 @@ export function StudyRoadmap() {
     <p className="lede">Generate one source-ordered subject plan or balance explicitly selected subjects across a semester. Reviewed Part B evidence prioritizes deep practice; Part A evidence supplies retrieval work.</p>
     <section className="roadmap-controls panel">
       <form onSubmit={submit}>
-        <label>Plan scope<select value={scopeType} onChange={(event) => setScopeType(event.target.value as 'course' | 'semester')}><option value="course">One subject</option><option value="semester">Semester subjects</option></select></label>
-        {scopeType === 'course' ? <label>Subject<select value={courseId || courses.data[0]?.id || ''} onChange={(event) => setCourseId(event.target.value)}>{courses.data.map((course) => <option value={course.id} key={course.id}>{course.code} · {course.title}</option>)}</select></label> : <label>Academic scope<select value={academicScope} onChange={(event) => selectAcademicScope(event.target.value)}>{scopeGroups.map(([key, values]) => <option value={key} key={key}>{courseScopeLabel(values[0])}</option>)}</select></label>}
-        <label>Plan mode<select value={mode} onChange={(event) => setMode(event.target.value as RoadmapMode)}><option value="full_term">Full term</option><option value="cie">CIE preparation</option><option value="see">SEE preparation</option><option value="revision">Revision</option></select></label>
-        <label>Start date<input type="date" value={startDate} min={today} max={targetDate} onChange={(event) => setStartDate(event.target.value)} required /></label>
-        <label>Target date<input type="date" value={targetDate} min={startDate} onChange={(event) => setTargetDate(event.target.value)} required /></label>
-        <label>Daily study minutes<input type="number" min="15" max="1440" value={dailyMinutes} onChange={(event) => setDailyMinutes(Number(event.target.value))} required /></label>
-        <label>Reserved revision minutes<input type="number" min="0" max="1440" value={revisionMinutes} onChange={(event) => setRevisionMinutes(Number(event.target.value))} required /></label>
-        <button className="primary" disabled={busy}>{busy ? 'Generating…' : 'Generate plan'}</button>
+        <fieldset className="roadmap-inputs" disabled={restoring || courses.loading || busy}>
+          <label>Plan scope<select value={scopeType} onChange={(event) => setScopeType(event.target.value as 'course' | 'semester')}><option value="course">One subject</option><option value="semester">Semester subjects</option></select></label>
+          {scopeType === 'course' ? <label>Subject<select value={courseId || courses.data[0]?.id || ''} onChange={(event) => setCourseId(event.target.value)}>{courses.data.map((course) => <option value={course.id} key={course.id}>{course.code} · {course.title}</option>)}</select></label> : <label>Academic scope<select value={academicScope} onChange={(event) => selectAcademicScope(event.target.value)}>{scopeGroups.map(([key, values]) => <option value={key} key={key}>{courseScopeLabel(values[0])}</option>)}</select></label>}
+          <label>Plan mode<select value={mode} onChange={(event) => setMode(event.target.value as RoadmapMode)}><option value="full_term">Full term</option><option value="cie">CIE preparation</option><option value="see">SEE preparation</option><option value="revision">Revision</option></select></label>
+          <label>Start date<input type="date" value={startDate} min={today} max={targetDate} onChange={(event) => setStartDate(event.target.value)} required /></label>
+          <label>Target date<input type="date" value={targetDate} min={startDate} onChange={(event) => setTargetDate(event.target.value)} required /></label>
+          <label>Daily study minutes<input type="number" min="15" max="1440" value={dailyMinutes} onChange={(event) => setDailyMinutes(Number(event.target.value))} required /></label>
+          <label>Reserved revision minutes<input type="number" min="0" max="1440" value={revisionMinutes} onChange={(event) => setRevisionMinutes(Number(event.target.value))} required /></label>
+          <button className="primary" disabled={Boolean(courses.error) || (scopeType === 'course' ? !courseId : !selectedCourseIds.length)}>{busy ? 'Generating…' : 'Generate plan'}</button>
+        </fieldset>
       </form>
-      {scopeType === 'semester' && <fieldset className="course-selector"><legend>Included subjects</legend>{scopedCourses.map((course) => <label key={course.id}><input type="checkbox" checked={selectedCourseIds.includes(course.id)} onChange={() => toggleCourse(course.id)} />{course.code} · {course.title}</label>)}</fieldset>}
-      <fieldset className="weekday-selector"><legend>Unavailable days</legend>{WEEKDAYS.map((weekday, index) => <label key={weekday}><input type="checkbox" checked={unavailableWeekdays.includes(index)} onChange={() => toggleWeekday(index)} />{weekday.slice(0, 3)}</label>)}</fieldset>
+      {scopeType === 'semester' && <fieldset className="course-selector" disabled={restoring || courses.loading || busy}><legend>Included subjects</legend>{scopedCourses.map((course) => <label key={course.id}><input type="checkbox" checked={selectedCourseIds.includes(course.id)} onChange={() => toggleCourse(course.id)} />{course.code} · {course.title}</label>)}</fieldset>}
+      <fieldset className="weekday-selector" disabled={restoring || busy}><legend>Unavailable days</legend>{WEEKDAYS.map((weekday, index) => <label key={weekday}><input type="checkbox" checked={unavailableWeekdays.includes(index)} onChange={() => toggleWeekday(index)} />{weekday.slice(0, 3)}</label>)}</fieldset>
+      {restoring && <p role="status">Loading your saved roadmap…</p>}
+      {courses.error && <p role="alert" className="form-error">{courses.error}</p>}
       {selectedCourse && scopeType === 'course' && <p className="mapping-status">{courseScopeKey(selectedCourse) ? courseScopeLabel(selectedCourse) : 'Legacy subject without an academic scope'} · {selectedCourse.concept_count} mapped topics</p>}
       {message && <p role="status" className="mapping-status">{message}</p>}
       {error && <div className="form-error" role="alert">{error} {error.toLowerCase().includes('profile') && scopeType === 'course' && courseId && <Link to={`/syllabus?course_id=${encodeURIComponent(courseId)}`}>Review syllabus profile</Link>}</div>}

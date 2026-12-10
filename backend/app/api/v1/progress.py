@@ -6,7 +6,7 @@ from sqlalchemy.orm import Session
 
 from app.core.security import get_current_user
 from app.db.session import get_db
-from app.infrastructure.cache import redis_cache
+from app.infrastructure.cache import invalidate_concept_lists, redis_cache
 from app.models import Concept, Course, QuizAttempt, TopicProgress, User, utc_now
 from app.schemas.learning import ProgressUpdate
 
@@ -61,6 +61,5 @@ def update_progress(payload: ProgressUpdate, current_user: User = Depends(get_cu
     concept.status = "completed" if payload.completed else "in_progress"
     db.commit()
     redis_cache.delete(f"courses:{current_user.id}")
-    redis_cache.delete(f"concepts:{current_user.id}:all")
-    redis_cache.delete(f"concepts:{current_user.id}:{concept.course_id}")
+    invalidate_concept_lists(current_user.id, concept.course_id)
     return {"saved": True, "update": payload.model_dump()}

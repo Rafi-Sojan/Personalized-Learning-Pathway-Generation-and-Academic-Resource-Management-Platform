@@ -5,10 +5,14 @@ on:
     branches: [main, master]
     paths:
       - 'scoring-engine/**'
+      - 'backend/app/integrations/scoring_client.py'
+      - 'tests/test_scoring_integration.py'
       - '.github/workflows/cpp-tests.yml'
   pull_request:
     paths:
       - 'scoring-engine/**'
+      - 'backend/app/integrations/scoring_client.py'
+      - 'tests/test_scoring_integration.py'
       - '.github/workflows/cpp-tests.yml'
   workflow_dispatch:
 
@@ -19,15 +23,29 @@ jobs:
   build-and-test:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    env:
+      BUILD_DIR: .venv-verification/scoring-release
     steps:
       - name: Check out repository
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
 
       - name: Configure CMake
-        run: cmake -S scoring-engine -B scoring-engine/build -DCMAKE_BUILD_TYPE=Release
+        run: cmake -S scoring-engine -B "$BUILD_DIR" -DCMAKE_BUILD_TYPE=Release
 
       - name: Build scoring engine
-        run: cmake --build scoring-engine/build --config Release --parallel
+        run: cmake --build "$BUILD_DIR" --config Release --parallel
 
       - name: Run native tests
-        run: ctest --test-dir scoring-engine/build --build-config Release --output-on-failure
+        run: ctest --test-dir "$BUILD_DIR" --build-config Release --output-on-failure
+
+      - name: Set up Python
+        uses: actions/setup-python@0b93645e9fea7318ecaed2b359559ac225c90a2b # v5.6.0
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+
+      - name: Cross-check the Release CLI and Python fallback
+        run: |
+          python -m pip install -r backend/requirements.txt
+          SCORING_ENGINE_PATH="$BUILD_DIR/scoring-cli" python -m pytest -q tests/test_scoring_integration.py

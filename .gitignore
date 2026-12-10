@@ -33,6 +33,8 @@ pnpm-debug.log*
 dist/
 .vite/
 *.tsbuildinfo
+frontend/test-results/
+frontend/playwright-report/
 
 # Native build output
 build/

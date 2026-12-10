@@ -89,6 +89,19 @@ def test_matcher_recovers_minor_ocr_damage_but_rejects_unrelated_text() -> None:
     assert unrelated.status in {"low_confidence", "no_evidence"}
 
 
+def test_one_visible_candidate_keeps_the_runner_up_ambiguity_check() -> None:
+    """A one-row shortlist must not force a mapping between identical names in different units."""
+    matcher = ConceptMatcher([
+        ConceptDocument("first", "Normalization", unit_label="I"),
+        ConceptDocument("second", "Normalization", unit_label="IV"),
+    ], MatcherConfig(top_k=1))
+    decision = matcher.match("Explain normalization.")
+    assert decision.status == "ambiguous"
+    assert decision.concept_id is None
+    assert decision.margin == 0
+    assert len(decision.candidates) == 1
+
+
 def test_matcher_exact_phrases_require_token_boundaries() -> None:
     """Prevent short technical labels from matching inside unrelated words."""
     matcher = ConceptMatcher([

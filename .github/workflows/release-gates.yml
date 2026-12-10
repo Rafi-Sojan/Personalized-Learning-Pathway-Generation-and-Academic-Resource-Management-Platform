@@ -116,6 +116,7 @@ jobs:
       - name: Verify mixed PDFs with the release OCR image
         run: |
           docker build --tag intelligent-learning-roadmap-backend-ocr:release -f backend/Dockerfile.ocr .
+          docker run --rm --network none intelligent-learning-roadmap-backend-ocr:release python scripts/validate_rvce_courses.py database/rvce_course_candidates.json
           docker run --rm --network none -e OCR_RUNTIME_TESTS=1 \
             --mount "type=bind,source=${GITHUB_WORKSPACE},target=/workspace,readonly" \
             intelligent-learning-roadmap-backend-ocr:release \
@@ -127,6 +128,7 @@ jobs:
       - name: Verify learner workflow, worker, metrics, and load baseline
         run: |
           docker compose exec -T backend python scripts/smoke_stack.py
+          docker compose exec -T backend python scripts/validate_rvce_courses.py database/rvce_course_candidates.json
           python scripts/load_test.py --url http://127.0.0.1:8000/health/ready --requests 100 --workers 10 --expect-status ready
       - name: Verify database backup and restore
         run: |
@@ -136,7 +138,7 @@ jobs:
           sha256sum --check release-backup.dump.sha256
           docker compose exec -T postgres pg_restore --list < release-backup.dump > /dev/null
           docker compose exec -T postgres createdb -U learning learning_restore
-          docker compose exec -T postgres pg_restore -U learning -d learning_restore --clean --if-exists --no-owner --no-privileges --exit-on-error < release-backup.dump
+          docker compose exec -T postgres pg_restore -U learning -d learning_restore --clean --if-exists --no-owner --no-privileges --exit-on-error --single-transaction < release-backup.dump
           docker compose exec -T postgres psql -U learning -d learning_restore -At -c "SELECT COUNT(*) FROM users WHERE email = 'backup-drill@example.invalid'" | grep -qx '1'
       - name: Show logs if a release check fails
         if: failure()

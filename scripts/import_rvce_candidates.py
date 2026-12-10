@@ -4,9 +4,16 @@ from __future__ import annotations
 
 import argparse
 import json
+import sys
 from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
+
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from scripts.validate_rvce_courses import load_validated_rows  # noqa: E402
 
 
 def main() -> int:
@@ -19,7 +26,10 @@ def main() -> int:
     args = parser.parse_args()
     if not 1 <= args.batch_size <= 500:
         raise SystemExit("batch-size must be between 1 and 500")
-    records = json.loads(args.records.read_text(encoding="utf-8"))
+    try:
+        records = load_validated_rows(args.records, pending_only=True)
+    except ValueError as exc:
+        raise SystemExit(str(exc)) from exc
     submitted = 0
     for start in range(0, len(records), args.batch_size):
         body = json.dumps(records[start : start + args.batch_size]).encode("utf-8")

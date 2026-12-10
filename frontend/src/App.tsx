@@ -1,4 +1,4 @@
-import { lazy, Suspense, useState } from 'react'
+import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { BookOpen, BrainCircuit, ChevronRight, CircleUserRound, Compass, FileText, Home, Library, Menu, Route, Settings, ShieldCheck, X } from 'lucide-react'
 import { BrowserRouter, Link, Navigate, Route as AppRoute, Routes, useLocation } from 'react-router-dom'
 import { readStoredUser } from './services/auth'
@@ -25,16 +25,61 @@ function Loading() { return <main aria-live="polite">Loading…</main> }
 /** Render the signed-in navigation shell and route table for the learner workspace. */
 function AppShell() {
   const location = useLocation(); const [open, setOpen] = useState(false)
+  const menuButton = useRef<HTMLButtonElement>(null)
+  const closeButton = useRef<HTMLButtonElement>(null)
+  useEffect(() => {
+    if (open) closeButton.current?.focus()
+  }, [open])
+
+  /** Close the mobile sidebar and return keyboard focus to its toggle. */
+  function closeNavigation() {
+    setOpen(false)
+    menuButton.current?.focus()
+  }
+
   const page = (location.pathname.replace('/', '') || 'dashboard') as Page
   const user = readStoredUser()
   const role = user.role
   const initials = (user.name ?? 'Learner').split(/\s+/).filter(Boolean).slice(0, 2).map((part) => part[0]).join('').toUpperCase()
   const visibleNavigation = role === 'admin' ? [...navigation, { id: 'admin' as Page, label: 'Administration', icon: ShieldCheck }] : navigation
-  return <div className="app-shell"><aside className={open ? 'sidebar open' : 'sidebar'}><div className="brand"><div className="brand-mark"><Compass size={20} /></div><span>pathway<span className="brand-dot">.</span></span><button aria-label="Close navigation" className="close-menu" type="button" onClick={() => setOpen(false)}><X size={18} /></button></div><div className="workspace-label">MY WORKSPACE</div><nav aria-label="Primary navigation">{visibleNavigation.map(({ id, label, icon: Icon }) => <Link className={page === id ? 'nav-item active' : 'nav-item'} to={`/${id === 'dashboard' ? '' : id}`} onClick={() => setOpen(false)} key={id}><Icon aria-hidden="true" size={18} /><span>{label}</span>{page === id && <ChevronRight aria-hidden="true" size={15} />}</Link>)}</nav><div className="sidebar-bottom"><Link className="profile" to="/account"><CircleUserRound aria-hidden="true" size={28} /><span><strong>{user.name ?? 'Account'}</strong><small>Privacy and sign out</small></span></Link></div></aside><div className="content"><header className="topbar"><button aria-label="Open navigation" className="menu-button" type="button" onClick={() => setOpen(true)}><Menu aria-hidden="true" size={21} /></button><div className="breadcrumb"><span>Workspace</span><ChevronRight aria-hidden="true" size={14} /><strong>{visibleNavigation.find((item) => item.id === page)?.label}</strong></div><div className="top-actions"><Link aria-label="Open account" className="avatar" to="/account">{initials}</Link></div></header><Suspense fallback={<Loading />}><Routes><AppRoute path="/login" element={<Navigate to="/" replace />} /><AppRoute path="/" element={<Dashboard />} /><AppRoute path="/dashboard" element={<Dashboard />} /><AppRoute path="/courses" element={<Courses />} /><AppRoute path="/rvce" element={<RvceCatalog />} /><AppRoute path="/syllabus" element={<SyllabusSources />} /><AppRoute path="/resources" element={<Navigate to="/syllabus" replace />} /><AppRoute path="/concepts" element={<ConceptMap />} /><AppRoute path="/roadmap" element={<StudyRoadmap />} /><AppRoute path="/quizzes" element={<Navigate to="/" replace />} /><AppRoute path="/progress" element={<Navigate to="/" replace />} /><AppRoute path="/account" element={<Account />} /><AppRoute path="/exams" element={<Exams />} /><AppRoute path="/admin" element={<Admin />} /></Routes></Suspense></div></div>
+  return <div className="app-shell"><aside id="workspace-navigation" onKeyDown={(event) => { if (open && event.key === 'Escape') closeNavigation() }} className={open ? 'sidebar open' : 'sidebar'}><div className="brand"><div className="brand-mark"><Compass size={20} /></div><span>pathway<span className="brand-dot">.</span></span><button ref={closeButton} aria-label="Close navigation" className="close-menu" type="button" onClick={closeNavigation}><X size={18} /></button></div><div className="workspace-label">MY WORKSPACE</div><nav aria-label="Primary navigation">{visibleNavigation.map(({ id, label, icon: Icon }) => <Link className={page === id ? 'nav-item active' : 'nav-item'} to={`/${id === 'dashboard' ? '' : id}`} onClick={closeNavigation} key={id}><Icon aria-hidden="true" size={18} /><span>{label}</span>{page === id && <ChevronRight aria-hidden="true" size={15} />}</Link>)}</nav><div className="sidebar-bottom"><Link className="profile" onClick={closeNavigation} to="/account"><CircleUserRound aria-hidden="true" size={28} /><span><strong>{user.name ?? 'Account'}</strong><small>Privacy and sign out</small></span></Link></div></aside><div className="content"><header className="topbar"><button ref={menuButton} aria-controls="workspace-navigation" aria-expanded={open} aria-label="Open navigation" className="menu-button" type="button" onClick={() => setOpen(true)}><Menu aria-hidden="true" size={21} /></button><div className="breadcrumb"><span>Workspace</span><ChevronRight aria-hidden="true" size={14} /><strong>{visibleNavigation.find((item) => item.id === page)?.label}</strong></div><div className="top-actions"><Link aria-label="Open account" className="avatar" to="/account">{initials}</Link></div></header><Suspense fallback={<Loading />}><Routes><AppRoute path="/" element={<Dashboard />} /><AppRoute path="/dashboard" element={<Dashboard />} /><AppRoute path="/courses" element={<Courses />} /><AppRoute path="/rvce" element={<RvceCatalog />} /><AppRoute path="/syllabus" element={<SyllabusSources />} /><AppRoute path="/resources" element={<Navigate to={{ pathname: '/syllabus', search: location.search, hash: location.hash }} replace />} /><AppRoute path="/concepts" element={<ConceptMap />} /><AppRoute path="/roadmap" element={<StudyRoadmap />} /><AppRoute path="/quizzes" element={<Navigate to="/" replace />} /><AppRoute path="/progress" element={<Navigate to="/" replace />} /><AppRoute path="/account" element={<Account />} /><AppRoute path="/exams" element={<Exams />} /><AppRoute path="/admin" element={<Admin />} /><AppRoute path="*" element={<Navigate to="/" replace />} /></Routes></Suspense></div></div>
 }
 
-/** Choose between the authenticated workspace and the login route. */
+/** Remember the requested workspace until this sign-in completes. */
+function SignInRedirect() {
+  const { pathname, search, hash } = useLocation()
+  return <Navigate to="/login" replace state={{ destination: { pathname, search, hash } }} />
+}
+
+/** Choose the learner workspace associated with the current browser session. */
+function SessionRoutes() {
+  const location = useLocation()
+  const [token, setToken] = useState(() => localStorage.getItem('access_token'))
+
+  useEffect(() => {
+    /** Remount private views when another tab clears or replaces the session. */
+    function syncSession(event: StorageEvent) {
+      if (event.storageArea === localStorage && (event.key === 'access_token' || event.key === null)) {
+        setToken(localStorage.getItem('access_token'))
+      }
+    }
+    window.addEventListener('storage', syncSession)
+    return () => window.removeEventListener('storage', syncSession)
+  }, [])
+
+  if (token && location.pathname === '/login') {
+    const destination = location.state?.destination
+    // SignInRedirect stores an internal router location, including its subject and evidence fragment.
+    const path = destination?.pathname
+    return <Navigate to={typeof path === 'string' && /^\/(?![\/\\])/.test(path) ? destination : '/'} replace />
+  }
+  return token ? <AppShell key={token} /> : <Routes>
+    <AppRoute path="/login" element={<Login onSuccess={() => setToken(localStorage.getItem('access_token'))} />} />
+    <AppRoute path="*" element={<SignInRedirect />} />
+  </Routes>
+}
+
+/** Mount client-side routing and announce lazy page loads. */
 export default function App() {
-  const [authenticated, setAuthenticated] = useState(Boolean(localStorage.getItem('access_token')))
-  return <BrowserRouter><Suspense fallback={<Loading />}>{authenticated ? <AppShell /> : <Routes><AppRoute path="/login" element={<Login onSuccess={() => setAuthenticated(true)} />} /><AppRoute path="*" element={<Navigate to="/login" replace />} /></Routes>}</Suspense></BrowserRouter>
+  return <BrowserRouter><Suspense fallback={<Loading />}><SessionRoutes /></Suspense></BrowserRouter>
 }

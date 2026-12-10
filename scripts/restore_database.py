@@ -55,6 +55,7 @@ def restore_backup(backup: Path, database_url: str) -> None:
             "--no-owner",
             "--no-privileges",
             "--exit-on-error",
+            "--single-transaction",
             "--dbname",
             connection_url,
             str(backup),
@@ -66,8 +67,9 @@ def restore_backup(backup: Path, database_url: str) -> None:
 
 def confirm_target(database_url: str) -> None:
     """Require the exact target database name before the destructive restore begins."""
-    target_name = database_name(database_url)
-    target_description = describe_database_target(database_url)
+    connection_url, _ = cli_connection_and_environment(database_url)
+    target_name = database_name(connection_url)
+    target_description = describe_database_target(connection_url)
     confirmation = input(
         f"Restore into PostgreSQL database {target_description}? Type the exact database name "
         f"'{target_name}' to continue: "

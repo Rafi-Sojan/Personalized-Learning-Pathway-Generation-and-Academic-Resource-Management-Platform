@@ -43,29 +43,10 @@ def downgrade() -> None:
     inspector = sa.inspect(op.get_bind())
     columns = {column["name"] for column in inspector.get_columns("concepts")}
     indexes = {index["name"] for index in inspector.get_indexes("concepts")}
-    foreign_keys = inspector.get_foreign_keys("concepts")
-    has_version_foreign_key = any("syllabus_version_id" in key.get("constrained_columns", []) for key in foreign_keys)
     with op.batch_alter_table("concepts") as batch:
         if "ix_concepts_syllabus_version_id" in indexes:
             batch.drop_index("ix_concepts_syllabus_version_id")
-        if has_version_foreign_key:
-            constraint = next(
-                (
-                    key.get("name")
-                    for key in foreign_keys
-                    if "syllabus_version_id" in key.get("constrained_columns", [])
-                ),
-                None,
-            )
-            if not isinstance(constraint, str):
-                raise RuntimeError(
-                    "Cannot downgrade: syllabus version "
-                    "foreign key has no usable constraint name"
-                )
-            batch.drop_constraint(
-                constraint,
-                type_="foreignkey",
-            )
+        # Dropping syllabus_version_id also removes its FK on metadata-created schemas.
         for column in ("syllabus_version_id", "source_page", "unit_label"):
             if column in columns:
                 batch.drop_column(column)

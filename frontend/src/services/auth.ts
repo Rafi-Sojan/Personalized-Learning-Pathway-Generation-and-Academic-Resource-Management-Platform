@@ -1,4 +1,4 @@
-import { api } from './api'
+import { api, clearStoredSession } from './api'
 import type { User } from '../types'
 
 type AuthResponse = { access_token: string; token_type: string; user: User }
@@ -36,9 +36,9 @@ export async function register(name: string, email: string, password: string): P
   return result
 }
 
-/** Attempt server revocation, then always clear browser credentials locally. */
+/** Attempt server revocation, then clear the initiating browser session even when the API is offline. */
 export async function logout() {
+  const token = localStorage.getItem('access_token')
   try { await api<void>('/auth/logout', { method: 'POST' }) } catch { /* revoke locally when the API is unavailable */ }
-  localStorage.removeItem('access_token')
-  localStorage.removeItem('user')
+  return clearStoredSession(token)
 }

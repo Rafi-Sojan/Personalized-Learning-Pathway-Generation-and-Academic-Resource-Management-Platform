@@ -8,6 +8,18 @@ T = TypeVar("T")
 redis_cache = RedisClient()
 
 
+def concept_list_key(user_id: str, course_id: str | None, syllabus_only: bool) -> str:
+    """Identify the exact owner, course scope and source filter for a cached concept list."""
+    return f"concepts:{user_id}:{course_id or 'all'}:{'syllabus' if syllabus_only else 'all-sources'}"
+
+
+def invalidate_concept_lists(user_id: str, *course_ids: str) -> None:
+    """Discard all owner-wide lists and the lists for each affected course."""
+    for scope in (None, *course_ids):
+        for syllabus_only in (False, True):
+            redis_cache.delete(concept_list_key(user_id, scope, syllabus_only))
+
+
 def get_json(key: str) -> object | None:
     """Read and decode a cached JSON value, returning no value on cache failure or miss."""
     value = redis_cache.get(key)

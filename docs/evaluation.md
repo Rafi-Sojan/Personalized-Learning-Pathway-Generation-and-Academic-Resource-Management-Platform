@@ -1,9 +1,9 @@
 # Evaluation and Acceptance Plan
 
 **Document ID:** ILR-EVAL-001
-**Version:** 2.18
+**Version:** 2.19
 **Status:** Implementation-complete development baseline
-**Last reviewed:** 2026-12-07
+**Last reviewed:** 2026-12-11
 
 ## 1. Learning quality
 
@@ -25,6 +25,8 @@ Acceptance requires authenticated route coverage, ownership isolation, upload va
 Evaluation data must be versioned, de-identified where possible, and separated from production learner records. Metrics must be reported with dataset scope, baseline comparison, confidence or error bounds where meaningful, and known limitations. A model or heuristic change requires a before/after comparison and rollback decision.
 
 ## 4. Reproducible benchmark harness
+
+Binary-relevance NDCG credits each relevant concept once. A repeated recommendation still consumes a rank position. Hit rate and NDCG return zero for a nonpositive cutoff. Chronological evaluation ignores fractional year values, and the command-line gate rejects non-finite minimums and non-finite scores for a required metric.
 
 `python scripts/evaluate_learning.py <benchmark.json>` evaluates a JSON array of cases. Each case may contain `mapping`, `concept_matching`, `roadmap`, `ranking`, and `historical_ranking` sections. A `concept_matching` case supplies raw prompt text, candidate concept records, expected concept IDs (or `null` for required abstention), and an optional expected status. The harness invokes the matcher itself; it does not trust a pre-filled prediction.
 
@@ -218,6 +220,24 @@ All 561 originals and 4,911 physical pages were replayed with zero file errors. 
 Three photographed question pages matched pixel for pixel in reduced-size previews across combined packets and standalone PDFs. Their serialized single-page PDF hashes differed. A scan fingerprint independently matched all three pairs using their underlying JPEG, crop and drawing information. The isolated `CS344AI` API replay verified one printed location, rejected verification of the same location on the matching scan in a different PDF, and counted one occurrence. The printed date on the shared page is Sept/Oct 2024, although the standalone filename says 2022.
 
 The follow-up resolves handling of previously unreadable pages and undated records in the review workflow. Remaining source-location conflicts, mixed-packet metadata, and independent validation of syllabus units, topic associations, marks, and teaching quality remain open.
+
+### 6.10 Repository sweep and source replay
+
+The December 11 replay used the same 561 checksum-verified originals and 4,911 physical pages as §6.9. No input failed to open or parse. Two photographed tables still required manual intake. Candidate counts measure parser output before review.
+
+| Measure | December 7 | December 11 replay |
+|---|---:|---:|
+| Question-paper PDFs with candidates | 521 / 530 | 521 / 530 |
+| Question candidates | 9,284 | 9,181 |
+| Candidates with a mark | 5,816 | 5,757 |
+| Repeated printed locations | 174 | 168 |
+| PDFs containing a repeated location | 110 | 109 |
+| Syllabus course sections with identified units | 684 | 853 |
+| Syllabus topic candidates without a physical source page | 0 | 0 |
+
+The six cleared locations came from the earlier review queue. No new repeated location appeared. Combined packets contain both questions and answer schemes. Some rows were removed when recognizable scheme and scrutiny-page layouts were excluded. The change in total candidates is not a measurement of recall. Independent reviewers still need to resolve the open locations and evaluate missed questions, interpreted units, and topic associations.
+
+On the annotated MA211TC packet, the selected extraction retained 63 of 66 printed identities. Exact marks rose from 32 to 34, with zero wrong marks, 29 blank marks on matched rows, and three missing rows. The 64-row 21CS45 control retained the same prompts and marks. A separate check across 16 syllabus selections from six PDFs preserved the physical page of every emitted topic. It recovered five units for MA231TB on page 10 and kept BT242TC and CD343AI on their respective pages.
 
 ## 7. Course-aware roadmap acceptance
 

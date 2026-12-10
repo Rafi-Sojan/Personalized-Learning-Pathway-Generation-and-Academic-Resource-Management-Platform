@@ -100,5 +100,5 @@ def downgrade() -> None:
     with op.batch_alter_table("concepts") as batch:
         batch.drop_index("ix_concepts_parent_concept_id")
         batch.drop_column("estimated_minutes")
-        batch.drop_constraint("fk_concepts_parent_concept_id_concepts", type_="foreignkey")
+        # Dropping the column also removes its FK, including metadata-created names.
         batch.drop_column("parent_concept_id")

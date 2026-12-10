@@ -278,6 +278,10 @@ def schedule_activity_demands(
         used_courses: set[str] = set()
         while remaining_day > 0 and any(queues[course_id] for course_id in rotation):
             active = [course_id for course_id in rotation if queues[course_id]]
+            # Each queue ends with its reserved revision. Finish teaching across the
+            # whole semester before allocating that shared end-of-plan time.
+            teaching = [course_id for course_id in active if queues[course_id][0].demand.activity_type != "final_revision"]
+            active = teaching or active
             alternatives = [course_id for course_id in active if course_id not in used_courses]
             candidates = alternatives or active
             selected = next((rotation[(cursor + offset) % len(rotation)] for offset in range(len(rotation)) if rotation[(cursor + offset) % len(rotation)] in candidates), candidates[0])

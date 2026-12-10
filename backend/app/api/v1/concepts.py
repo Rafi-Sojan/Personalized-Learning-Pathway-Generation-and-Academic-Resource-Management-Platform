@@ -5,7 +5,7 @@ from sqlalchemy.orm import Session
 
 from app.core.security import get_current_user
 from app.db.session import get_db
-from app.infrastructure.cache import get_json, set_json, redis_cache
+from app.infrastructure.cache import concept_list_key, get_json, invalidate_concept_lists, set_json
 from app.models import Concept as ConceptModel, ConceptPrerequisite, Course, SyllabusRecord, User
 from app.schemas.learning import Concept
 
@@ -19,7 +19,7 @@ class PrerequisiteRequest(BaseModel):
 @router.get("", response_model=list[Concept])
 def get_concepts(course_id: str | None = Query(default=None), syllabus_only: bool = Query(default=False), current_user: User = Depends(get_current_user), db: Session = Depends(get_db)) -> list[Concept]:
     """List owned concepts and prerequisite edges, using a short-lived user-scoped cache."""
-    cache_key = f"concepts:{current_user.id}:{course_id or 'all'}:{'syllabus' if syllabus_only else 'all-sources'}"
+    cache_key = concept_list_key(current_user.id, course_id, syllabus_only)
     cached = get_json(cache_key)
     if isinstance(cached, list):
         return [Concept(**item) for item in cached]
@@ -45,8 +45,10 @@ def get_concepts(course_id: str | None = Query(default=None), syllabus_only: boo
     by_concept: dict[str, list[str]] = {}
     suggested: dict[str, list[str]] = {}
     for edge in prerequisites:
-        target = by_concept if edge.status == "accepted" else suggested
-        target.setdefault(edge.concept_id, []).append(edge.prerequisite_id)
+        if edge.status == "accepted":
+            by_concept.setdefault(edge.concept_id, []).append(edge.prerequisite_id)
+        elif edge.status == "proposed":
+            suggested.setdefault(edge.concept_id, []).append(edge.prerequisite_id)
     result = [Concept(id=item.id, name=item.name, course_id=item.course_id, difficulty=item.difficulty, status=item.status, prerequisites=by_concept.get(item.id, []), suggested_prerequisites=suggested.get(item.id, []), unit_label=item.unit_label, unit_sequence=item.unit_sequence, source_page=item.source_page, syllabus_version_id=item.syllabus_version_id, parent_concept_id=item.parent_concept_id, estimated_minutes=item.estimated_minutes, review_status=review_status.get(item.id)) for item in concepts]
     set_json(cache_key, [item.model_dump() for item in result], expire=30)
     return result
@@ -83,8 +85,7 @@ def add_prerequisite(concept_id: str, payload: PrerequisiteRequest, current_user
         raise HTTPException(status_code=422, detail="Prerequisite graph contains a cycle")
     db.merge(ConceptPrerequisite(concept_id=concept_id, prerequisite_id=payload.prerequisite_id, status="accepted", rationale="Added by learner"))
     db.commit()
-    redis_cache.delete(f"concepts:{current_user.id}:all")
-    redis_cache.delete(f"concepts:{current_user.id}:{concept.course_id}")
+    invalidate_concept_lists(current_user.id, concept.course_id)
     return {"saved": True, "concept_id": concept_id, "prerequisite_id": payload.prerequisite_id}
 
 
@@ -106,8 +107,7 @@ def review_prerequisite(concept_id: str, prerequisite_id: str, status: str = Que
             raise HTTPException(status_code=422, detail="Accepting this prerequisite would create a cycle")
     edge.status = status
     db.commit()
-    redis_cache.delete(f"concepts:{current_user.id}:all")
-    redis_cache.delete(f"concepts:{current_user.id}:{concept.course_id}")
+    invalidate_concept_lists(current_user.id, concept.course_id)
     return {"concept_id": concept_id, "prerequisite_id": prerequisite_id, "status": status}
 
 

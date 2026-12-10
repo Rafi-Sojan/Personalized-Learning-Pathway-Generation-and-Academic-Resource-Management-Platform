@@ -1,6 +1,7 @@
 """Regression tests for deterministic release-environment preflight helpers."""
 
 from scripts.check_release_environment import CommandResult, find_command_version_issue, parse_version
+from scripts import verify_release
 
 
 def test_parse_version_and_command_requirement_diagnostics() -> None:
@@ -18,3 +19,19 @@ def test_parse_version_and_command_requirement_diagnostics() -> None:
     assert find_command_version_issue("Node.js", CommandResult("node", True, 1, "broken command"), minimum) == (
         "Repair Node.js; `node` did not succeed: broken command"
     )
+
+
+def test_cpp_comment_gate_ignores_generated_compiler_probes(tmp_path, monkeypatch) -> None:
+    """A local CMake build must not change which authored entry points require comments."""
+    engine = tmp_path / "scoring-engine"
+    header = engine / "include/scoring/scorer.hpp"
+    header.parent.mkdir(parents=True)
+    header.touch()
+    authored = engine / "src/main.cpp"
+    generated = engine / "build/CMakeFiles/CompilerIdCXX/CMakeCXXCompilerId.cpp"
+    for entry in (authored, generated):
+        entry.parent.mkdir(parents=True)
+        entry.write_text("int main() { return 0; }\n", encoding="utf-8")
+    monkeypatch.setattr(verify_release, "ROOT", tmp_path)
+    _, findings = verify_release.verify_cpp_api_comments()
+    assert findings == ["missing C++ entry-point comment: scoring-engine/src/main.cpp:1"]

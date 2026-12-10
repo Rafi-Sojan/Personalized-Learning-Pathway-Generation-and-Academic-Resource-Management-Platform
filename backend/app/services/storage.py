@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import tempfile
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from pathlib import Path
 from collections.abc import Iterator
 
@@ -37,7 +37,9 @@ class StorageService:
     def read_bytes(self, key: str) -> bytes:
         """Read an object from the active storage backend."""
         if self._s3 is not None:
-            return self._s3.get_object(Bucket=settings.storage_bucket, Key=self._key(key))["Body"].read()
+            response = self._s3.get_object(Bucket=settings.storage_bucket, Key=self._key(key))
+            with closing(response["Body"]) as body:
+                return body.read()
         return self._local_path(key).read_bytes()
 
     def delete(self, key: str | None) -> None:
@@ -47,9 +49,7 @@ class StorageService:
         if self._s3 is not None:
             self._s3.delete_object(Bucket=settings.storage_bucket, Key=self._key(key))
             return
-        path = self._local_path(key)
-        if path.is_file():
-            path.unlink()
+        self._local_path(key).unlink(missing_ok=True)
 
     @contextmanager
     def materialize(self, key: str) -> Iterator[Path]:

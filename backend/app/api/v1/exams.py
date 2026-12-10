@@ -13,7 +13,6 @@ import tempfile
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Response, UploadFile
 from pydantic import ValidationError
 from pypdf import PdfReader
-from pypdf.errors import PdfReadError
 from sqlalchemy import ColumnElement, Select, and_, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -36,7 +35,6 @@ from app.schemas.learning import (
 from app.services.audit import record_event
 from app.services.storage import storage
 from ml.concept_mapping.semantic_matcher import ConceptDocument, ConceptMatch, ConceptMatcher, MATCHER_VERSION
-from ml.concept_mapping.text_cleaner import clean_text
 from ml.preprocessing.exam_pdf import (
     QuestionPaperExtraction, can_retry_empty_scanned_paper, exact_scan_page_identity, exam_pdf_page_identity, has_hidden_scan_text,
     mark_exam_page, needs_photographed_table_recovery, question_paper_has_text, select_question_paper_extraction,
@@ -432,13 +430,13 @@ def _filtered_question_query(filters: HistoricalExamFilters) -> Select[tuple[His
     if filters.year_to is not None:
         query = query.where(HistoricalExamQuestion.exam_year <= filters.year_to)
     if filters.search and (term := filters.search.strip()):
-        query = query.where(HistoricalExamQuestion.prompt.ilike(f"%{term}%"))
+        query = query.where(HistoricalExamQuestion.prompt.icontains(term, autoescape=True))
     if filters.assessment_type:
         query = query.where(HistoricalExamQuestion.assessment_type == filters.assessment_type)
     if filters.question_format:
         query = query.where(HistoricalExamQuestion.question_format == filters.question_format)
     if filters.topic and (term := filters.topic.strip()):
-        query = query.where(HistoricalExamQuestion.topic_label.ilike(f"%{term}%"))
+        query = query.where(HistoricalExamQuestion.topic_label.icontains(term, autoescape=True))
     if filters.unit_label and (unit := filters.unit_label.strip()):
         concepts = _verified_syllabus_concept_query(filters.course_id).where(Concept.unit_label == unit)
         query = query.where(HistoricalExamQuestion.concept_id.in_(concepts.with_only_columns(Concept.id)))
@@ -491,11 +489,16 @@ def _question_evidence(question: HistoricalExamQuestion) -> dict[str, object]:
     }
 
 
+def _normalized_wording(prompt: str) -> str:
+    """Collapse whitespace and canonical Unicode equivalents while retaining printed operators."""
+    return " ".join(unicodedata.normalize("NFC", prompt).split())
+
+
 def _repeated_questions(questions: list[HistoricalExamQuestion]) -> list[dict]:
     """Group repeated main-question wording while preserving case and mathematical symbols."""
     grouped: dict[str, list[HistoricalExamQuestion]] = defaultdict(list)
     for question in questions:
-        wording = " ".join(unicodedata.normalize("NFC", question.prompt).split())
+        wording = _normalized_wording(question.prompt)
         if wording:
             grouped[wording].append(question)
     repeated = []
@@ -539,7 +542,7 @@ def historical_frequency(
             record["year_counts"][question.exam_year] += 1
         record["total_marks"] += question.marks or 0.0
         record["supporting_questions"].append(_question_evidence(question))
-        prompt_counts[(topic_key, clean_text(question.prompt))] += 1
+        prompt_counts[(topic_key, _normalized_wording(question.prompt))] += 1
     repeats_by_topic: Counter[str] = Counter()
     for (topic_key, _), count in prompt_counts.items():
         repeats_by_topic[topic_key] += count - 1
@@ -592,8 +595,9 @@ def _retained_scan_identity(storage_key: str, page: int) -> str | None:
     try:
         with storage.materialize(storage_key) as path:
             return exact_scan_page_identity(PdfReader(str(path), strict=False).pages[page - 1])
-    except (PdfReadError, IndexError, OSError, ValueError):
-        return None
+    except Exception as exc:
+        logger.warning("Could not read retained page for verification (%s)", type(exc).__name__)
+        raise HTTPException(status_code=503, detail="The retained pages could not be compared. Retry verification after source access is restored.") from exc
 
 
 def _check_source_location(
@@ -753,7 +757,10 @@ def review_question(
     for name, value in changes.items():
         setattr(question, name, value)
     if status == "verified":
-        if question.source_resource_id and question.mapping_metadata.get("source_extraction_partial") and not question.question_number:
+        if question.source_resource_id and question.source_page is None:
+            raise HTTPException(status_code=422, detail="Confirm the source page in the retained PDF before verification")
+        needs_printed_number = question.mapping_metadata.get("source_extraction_partial") or question.mapping_metadata.get("source_identity_conflict")
+        if question.source_resource_id and needs_printed_number and not question.question_number:
             raise HTTPException(status_code=422, detail="Confirm the question number against the original PDF before verification")
         _check_source_location(db, question, verified_only=True)
     question.review_status = status

@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 
 from app.core.security import get_current_user
 from app.db.session import get_db
-from app.infrastructure.cache import redis_cache
+from app.infrastructure.cache import invalidate_concept_lists, redis_cache
 from app.models import Concept, ConceptPrerequisite, Course, HistoricalExamQuestion, Resource, StudyPlan, StudyPlanItem, StudyPlanRevision, SyllabusRecord, SyllabusVersion, TopicProgress, User, utc_now
 from app.schemas.learning import RoadmapItem, RoadmapItemUpdate, RoadmapRequest, SemesterRoadmapRequest, StudyPlanResponse, StudyPlanRevisionResponse
 from app.services.audit import record_event
@@ -790,13 +790,8 @@ def update_roadmap_item(
 
     db.commit()
 
-    if item.course_id:
-        redis_cache.delete(f"courses:{current_user.id}")
-        redis_cache.delete(
-            f"concepts:{current_user.id}:{item.course_id}"
-        )
-
-    redis_cache.delete(f"concepts:{current_user.id}:all")
+    redis_cache.delete(f"courses:{current_user.id}")
+    invalidate_concept_lists(current_user.id, item.course_id)
 
     return {
         "id": item.id,

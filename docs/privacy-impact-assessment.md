@@ -1,9 +1,9 @@
 # Privacy Impact Assessment
 
 **Document ID:** ILR-PIA-001  
-**Version:** 1.2
+**Version:** 1.3
 **Status:** Development assessment  
-**Last reviewed:** 2026-11-06
+**Last reviewed:** 2026-12-11
 
 ## 1. Scope and purpose
 
@@ -29,7 +29,7 @@ The platform processes account identity data, learner progress, quiz attempts, c
 
 ## 4. User rights
 
-Authenticated users can export their profile and complete relational learning/provenance record and request deletion using email confirmation. Deletion removes owned database records, audit actor references, and private storage objects, and anonymizes review references that must survive with another owner's data, subject to configured backup/object-storage retention windows.
+Authenticated users can export their profile and complete relational learning/provenance record and request deletion using email confirmation. Deletion removes owned database records and audit actor references and anonymizes review references that survive with another owner's data. The same commit records the private-object keys for erasure. Residual files during an outage remain subject to worker retry and operator recovery for parked jobs. Backup and object-version retention windows still apply. [Retention and deletion](data-protection.md#4-retention-and-deletion)
 
 ## 5. Approval requirements
 

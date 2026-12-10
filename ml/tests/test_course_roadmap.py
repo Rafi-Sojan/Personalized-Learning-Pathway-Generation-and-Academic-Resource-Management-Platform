@@ -1,5 +1,6 @@
 """Regression coverage for typed activity demand and balanced calendar scheduling."""
 
+from dataclasses import replace
 from datetime import date
 
 import pytest
@@ -164,3 +165,17 @@ def test_scheduler_rejects_an_infeasible_deadline() -> None:
             target_date=date(2026, 11, 9),
             daily_minutes=60,
         )
+
+
+def test_semester_reserves_final_revision_after_all_courses_finish_teaching() -> None:
+    """A shorter course must not spend reserved revision time while another is still teaching."""
+    queues = {
+        "a": [_demand("short", "a", 15), replace(_demand("rev-a", "a", 15), activity_type="final_revision")],
+        "b": [_demand("long", "b", 90), replace(_demand("rev-b", "b", 15), activity_type="final_revision")],
+    }
+    sessions = schedule_activity_demands(
+        queues, start_date=date(2026, 11, 9), target_date=date(2026, 11, 11), daily_minutes=60,
+    )
+    assert [s.activity_type for s in sessions] == ["learn", "learn", "learn", "final_revision", "final_revision"]
+    assert sum(s.minutes for s in sessions if s.activity_type == "final_revision") == 30
+    assert all(s.minutes <= 60 for s in sessions)

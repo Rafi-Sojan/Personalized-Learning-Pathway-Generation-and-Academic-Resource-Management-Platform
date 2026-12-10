@@ -51,8 +51,9 @@ async def upload_resource(request: Request, file: UploadFile = File(...), course
         safe_title = Path(file.filename or "uploaded.pdf").name[:240]
         resource = ResourceModel(title=safe_title, kind="pdf", course_id=course_id, concept_id=concept_id, storage_key=key, checksum=hashlib.sha256(data).hexdigest(), duration_minutes=0, processing_status="uploaded")
         db.add(resource)
+        db.flush()
+        response = Resource.model_validate(resource)
         db.commit()
-        db.refresh(resource)
     except Exception:
         db.rollback()
         try:
@@ -60,7 +61,7 @@ async def upload_resource(request: Request, file: UploadFile = File(...), course
         except Exception:
             logger.exception("Failed to remove uncommitted resource object: %s", key)
         raise
-    return Resource.model_validate(resource)
+    return response
 
 
 @router.post("/{resource_id}/process", response_model=Resource)
