@@ -7,7 +7,7 @@ COPY backend/requirements-ocr.txt ./requirements-ocr.txt
 COPY backend/requirements-storage.txt ./requirements-storage.txt
 RUN apt-get update \
     && apt-get install --no-install-recommends -y tesseract-ocr \
-    && apt-get install --no-install-recommends -y --only-upgrade libssl3t64 libzstd1 openssl openssl-provider-legacy zlib1g \
+    && apt-get install --no-install-recommends -y --only-upgrade libc6 libc-bin libssl3t64 libzstd1 login.defs openssl openssl-provider-legacy passwd zlib1g \
     && rm -rf /var/lib/apt/lists/* \
     && pip install --no-cache-dir -r requirements.txt -r requirements-ocr.txt -r requirements-storage.txt
 COPY backend/app ./app

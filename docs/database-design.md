@@ -1,9 +1,9 @@
 # Database Design Specification
 
 **Document ID:** ILR-DB-001
-**Version:** 3.2
+**Version:** 3.3
 **Status:** Implementation-complete development baseline
-**Last reviewed:** 2026-12-11
+**Last reviewed:** 2026-12-16
 
 ## 1. Authority and persistence
 
@@ -38,6 +38,8 @@ Users own courses. A course may carry an RVCE `program_code`, `scheme_year`, and
 - `BE-UNMAPPED` RVCE first-year rows are excluded from learner catalog and enrollment queries. An administrator must map the record to an RVCE program before approval; duplicate branch identities are rejected.
 - Account deletion removes plan children, progress and attempts, historical questions, syllabus records, mappings, prerequisites, resources, concepts, syllabus versions, courses, audit actor rows, and the user in dependency-safe order. Surviving mapping reviews by the deleted user are anonymized.
 - Revision `0018_private_object_cleanup` adds the independent `private_object_cleanup` table. Account deletion records each upload and processed-object key in the transaction that deletes its resource. Old resource rows without an explicit processed key use `processed/{resource_id}.txt`. The queue has an opaque primary key, creation time, storage failure count and an index on `(next_attempt_at, id)`. A future timestamp reserves a retry or an active lease. A null timestamp parks a job for operator recovery. Acknowledgement removes the row. A downgrade requires an empty queue and does not modify existing learner tables.
+
+- Revision `0019_exam_paper_scopes` adds `exam_paper_scopes` with composite key `(resource_id, program_code, scheme_year, semester)` and a required physical `source_page`. Removing the source cascades to its attributions. The API serializes edits on the retained resource. Old rows need no data rewrite. Unknown scope stays unknown until someone checks the paper. Both archive queries use a correlated existence check, so adding an attribution cannot duplicate a question. A downgrade drops the attribution table only. Back up these annotations before a rollback.
 
 ## 4. RVCE syllabus records
 

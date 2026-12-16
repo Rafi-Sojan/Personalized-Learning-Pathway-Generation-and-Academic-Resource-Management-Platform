@@ -1,9 +1,9 @@
 # Security Audit and Operating Posture
 
 **Document ID:** ILR-AUD-001
-**Version:** 3.2
+**Version:** 3.4
 **Status:** Development audit with dependency remediation verified; external acceptance pending
-**Last reviewed:** 2026-12-06
+**Last reviewed:** 2026-12-16
 
 ## Scope
 
@@ -83,6 +83,24 @@ The backend and OCR images apply targeted Debian TLS and compression package upd
 All three rebuilt images passed the gate for HIGH and CRITICAL findings with available fixes. The full OCR report includes one CRITICAL `libxml2` finding, `CVE-2026-6653`. Debian lists the package as vulnerable in Trixie with no stable fix recorded at review time. Release owners must review the remaining findings and record their disposition. [Debian security tracker](https://security-tracker.debian.org/tracker/CVE-2026-6653)
 
 Local JSON reports, image IDs, and SPDX 2.3 inventories were saved under `.venv-verification/advisories-20261206/`. Rebuilt image evidence is in `after/`. The GitHub security workflow runs the dependency audits and three image targets independently, retains the full HIGH/CRITICAL reports and SBOMs, and preserves `dependency-and-container-scan` as the aggregate check. A hosted candidate run and runtime smoke tests for the rebuilt images remain open.
+
+### Backend image remediation on 2026-12-15
+
+The [image scans for a39e6bf](https://github.com/Rafi-Sojan/Personalized-Learning-Pathway-Generation-and-Academic-Resource-Management-Platform/actions/runs/48645221995) reported [CVE-2026-136270](https://security-tracker.debian.org/tracker/CVE-2026-136270) in Debian's `libc6` and `libc-bin` packages at `2.41-12+deb13u5`. Both backend builds now request security upgrades for these packages. The release verifier checks both Dockerfiles for the required upgrade list. The aggregate scan depends on the individual image results and retains the existing severity threshold.
+
+Both local rebuilds installed `2.41-12+deb13u6` for both packages. Trivy 0.77.0 reported zero fixable HIGH or CRITICAL findings in each rebuilt image. This check excludes findings without an available fix. The GitHub Actions rerun remains pending.
+
+### Local recheck on 2026-12-16
+
+A fresh Trivy database identified [CVE-2026-150246](https://security-tracker.debian.org/tracker/CVE-2026-150246) in `login.defs` and `passwd`. Both backend builds now upgrade these packages alongside the existing library updates. The Debian security repository supplied `1:4.17.5-0+deb13u1`. Release verification checks the package lists in both build files.
+
+| Image | Fixable HIGH or CRITICAL | All HIGH or CRITICAL |
+|---|---:|---:|
+| API | 0 | 49 |
+| OCR API and worker | 0 | 79 |
+| Frontend | 0 | 0 |
+
+The full OCR scan still includes a CRITICAL `libxml2` finding, `CVE-2026-6653`. Trivy reported no available fix for this installation. Retain the full reports and SPDX files, review applicability and rescan before any public deployment. The local pass did not modify the scan threshold, issue exceptions, or approve residual risks. See [image identities](staging-release-evidence.md#6-local-rehearsal-on-2026-12-16).
 
 ## Residual risks
 

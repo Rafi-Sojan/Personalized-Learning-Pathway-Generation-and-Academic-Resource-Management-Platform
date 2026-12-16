@@ -2,6 +2,8 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { useLocation } from 'react-router-dom'
 import { QuestionReviewForm } from '../components/exams/QuestionReviewForm'
 import { SourceQuestionForm } from '../components/exams/SourceQuestionForm'
+import { PaperScopeEditor } from '../components/exams/PaperScopeEditor'
+import { getRvceCatalog, type RvceCatalog } from '../services/rvce'
 import { getConcepts } from '../services/concepts'
 import { useOwnedCourse } from '../hooks/useOwnedCourse'
 import { getExamFrequency, getExamPaperPdf, getExamQuestions, importExamPaperPdf, reviewExamQuestion, type QuestionReviewOptions } from '../services/exams'
@@ -38,6 +40,11 @@ function CourseExams({ courses, courseId, selectCourse, courseError, loading: co
   const [questionFormat, setQuestionFormat] = useState('unknown')
   const [partAIsQuiz, setPartAIsQuiz] = useState(true)
   const [unitFilter, setUnitFilter] = useState('')
+  const [program, setProgram] = useState('')
+  const [scheme, setScheme] = useState('')
+  const [semester, setSemester] = useState('')
+  const [catalog, setCatalog] = useState<RvceCatalog | null>(null)
+  const [catalogError, setCatalogError] = useState(false)
   const [visibleQuestions, setVisibleQuestions] = useState(100)
   const [file, setFile] = useState<File | null>(null)
   const [refreshVersion, setRefreshVersion] = useState(0)
@@ -50,6 +57,16 @@ function CourseExams({ courses, courseId, selectCourse, courseError, loading: co
   const [manualImport, setManualImport] = useState(false)
   const requestSequence = useRef(0)
   const requestedArchiveScope = useRef('')
+
+  /** Keep archive browsing available if the optional catalogue is unavailable. */
+  useEffect(() => {
+    let active = true
+    getRvceCatalog().then((data) => {
+      if (!data?.program_schemes || !data.common_first_year_schemes) throw new Error('Missing catalog')
+      if (active) setCatalog(data)
+    }).catch(() => { if (active) setCatalogError(true) })
+    return () => { active = false }
+  }, [])
 
   /** Clear visible archive data and invalidate any response that belongs to an older scope. */
   const invalidateArchiveView = useCallback(() => {
@@ -66,6 +83,7 @@ function CourseExams({ courses, courseId, selectCourse, courseError, loading: co
     const filters = {
       year_from: fromYear, year_to: toYear, search, assessment_type: assessmentFilter,
       question_format: formatFilter, topic: topicFilter, unit_label: unitFilter,
+      program_code: program, scheme_year: scheme, semester,
     }
     const scope = JSON.stringify([courseId, filters])
     if (requestedArchiveScope.current !== scope) {
@@ -96,7 +114,7 @@ function CourseExams({ courses, courseId, selectCourse, courseError, loading: co
     } finally {
       if (requestId === requestSequence.current) setLoading(false)
     }
-  }, [courseId, fromYear, toYear, search, topicFilter, assessmentFilter, formatFilter, unitFilter, invalidateArchiveView])
+  }, [courseId, fromYear, toYear, search, topicFilter, assessmentFilter, formatFilter, unitFilter, program, scheme, semester, invalidateArchiveView])
 
   /** Reload the archive whenever the subject or filter inputs change. */
   useEffect(() => { void refresh() }, [refresh, refreshVersion])
@@ -203,6 +221,8 @@ function CourseExams({ courses, courseId, selectCourse, courseError, loading: co
     .sort((a, b) => (a.unit_sequence ?? Infinity) - (b.unit_sequence ?? Infinity))
     .flatMap((concept) => concept.unit_label ? [concept.unit_label] : [])))
   const repeatedQuestions = frequency?.repeated_questions ?? []
+  const schemes = catalog ? Array.from(new Set([...catalog.common_first_year_schemes,
+    ...catalog.program_schemes.flatMap((item) => item.schemes)])).sort((a, b) => b - a) : []
 
   return <main>
     <div className="eyebrow">Past-paper evidence</div>
@@ -235,12 +255,25 @@ function CourseExams({ courses, courseId, selectCourse, courseError, loading: co
         {importError && <p className="form-error full-field" role="alert">{importError}</p>}
       </form>
       {!coursesLoading && !courseError && !courses.length && <p className="empty-state">Add a subject before importing its papers.</p>}
+      {catalogError && <p aria-live="polite">Branch and scheme options are unavailable. Reload to retry.</p>}
+      {courseId && <PaperScopeEditor courseId={courseId} catalog={catalog} paperVersion={paperVersion} onOpenPaper={openSourcePaper}
+        onSaved={() => { invalidateArchiveView(); setPaperVersion((n) => n + 1); setRefreshVersion((n) => n + 1) }} />}
     </section>
 
     <section className="panel">
       <div className="panel-heading"><div><span className="section-kicker">Subject analytics</span><h2>{frequency?.mapped_main_question_count ?? 0} mapped main questions · {frequency?.unmapped_main_question_count ?? 0} awaiting a topic · {frequency?.quiz_count ?? 0} quiz items</h2></div><span className="section-kicker">Verified syllabus-topic frequency</span></div>
       <div className="form-grid exam-filters" role="group" aria-label="Question filters">
         <label>Subject<select value={courseId} onChange={(event) => selectCourse(event.target.value)}>{courses.map((course) => <option key={course.id} value={course.id}>{course.code} · {course.title}</option>)}</select></label>
+        <label>Paper branch<select disabled={!catalog} value={program} onChange={(event) => setProgram(event.target.value)}>
+          <option value="">All branches</option>
+          {catalog?.program_schemes.map((item) => <option value={item.code} key={item.code}>{item.code} · {item.name}</option>)}
+        </select></label>
+        <label>Scheme year<select disabled={!catalog} value={scheme} onChange={(event) => setScheme(event.target.value)}>
+          <option value="">All schemes</option>{schemes.map((year) => <option key={year}>{year}</option>)}
+        </select></label>
+        <label>Paper semester<select value={semester} onChange={(event) => setSemester(event.target.value)}>
+          <option value="">All semesters</option>{[1,2,3,4,5,6,7,8].map((n) => <option key={n}>{n}</option>)}
+        </select></label>
         <label>From year<input type="number" min="1900" max="2100" value={fromYear} onChange={(event) => changeFilter('fromYear', event.target.value)} placeholder="All years" /></label>
         <label>Through year<input type="number" min="1900" max="2100" value={toYear} onChange={(event) => changeFilter('toYear', event.target.value)} placeholder="Latest" /></label>
         <label>Find in question text<input value={search} onChange={(event) => changeFilter('search', event.target.value)} placeholder="Search the archive" /></label>
@@ -250,12 +283,22 @@ function CourseExams({ courses, courseId, selectCourse, courseError, loading: co
         <label>Question format<select value={formatFilter} onChange={(event) => changeFilter('formatFilter', event.target.value)}><option value="">All formats</option><option value="objective">Objective</option><option value="short">Short answer</option><option value="long">Long answer</option><option value="numerical">Numerical</option><option value="coding">Coding</option><option value="practical">Practical</option><option value="unknown">Unknown</option></select></label>
       </div>
       <small>These filters apply to both the searchable archive and the verified frequency evidence.</small>
+      {(program || scheme || semester) && <p>Only papers with matching page-backed details appear here. <button type="button" className="secondary" onClick={() => { setProgram(''); setScheme(''); setSemester('') }}>Clear paper scope filters</button></p>}
       {loading && <p aria-live="polite">Updating subject statistics…</p>}
+      {Boolean(frequency?.units?.length) && <section aria-label="Verified main questions by unit">
+        <h3>Questions by unit</h3>
+        <div className="exam-frequency-list">{frequency?.units?.map((unit) => <div className="exam-frequency-row" key={unit.unit_label}>
+          <strong>Unit {unit.unit_label} · {unit.question_count} {unit.question_count === 1 ? 'question' : 'questions'}</strong>
+          <span>{unit.retained_pdf_count} retained {unit.retained_pdf_count === 1 ? 'PDF' : 'PDFs'} · {unit.total_marks} documented marks · {unit.missing_marks_count} without marks</span>
+        </div>)}</div>
+      </section>}
+      {Boolean(frequency?.mapped_without_unit_count) && <p>{frequency?.mapped_without_unit_count} mapped main questions have no verified unit label.</p>}
       {frequency?.topics.length ? <div className="exam-frequency-list">{frequency.topics.map((topic) => <article className="exam-frequency-row" key={topic.topic_key}>
         <div className="exam-frequency-heading"><strong>{topic.unit_label ? `Unit ${topic.unit_label} · ` : ''}{topic.topic_name}</strong><span>{topic.question_count} question{topic.question_count === 1 ? '' : 's'}{topic.last_seen !== null ? ` · ${topic.last_seen} last asked` : ''}</span></div>
         <div className="exam-frequency-track" aria-label={`${topic.question_count} questions`}><i style={{ width: barWidth(topic.question_count) }} /></div>
         <div className="exam-year-list">{topic.year_counts.map((item) => <span key={item.year}>{item.year}: {item.count}</span>)}{Boolean(topic.undated_count) && <span>Undated: {topic.undated_count}</span>}</div>
         {topic.total_marks > 0 && <small>{topic.total_marks} total documented marks</small>}
+        {topic.retained_pdf_count !== undefined && <small>{topic.retained_pdf_count} retained {topic.retained_pdf_count === 1 ? 'PDF' : 'PDFs'} · {topic.missing_marks_count} without marks</small>}
         <details><summary>Source questions</summary>{renderEvidence(topic.supporting_questions)}</details>
       </article>)}</div> : !loading && <p className="empty-state">No verified, concept-mapped main questions match the current filters. Review the extracted rows and assign syllabus topics first.</p>}
     </section>

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 from bisect import bisect_right
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 
 
@@ -21,7 +22,8 @@ _DECLARED_CODES = re.compile(rf"\s*{_CODE_TOKEN}\b(?:\s*(?:[/,&]|\band\b)\s*{_CO
 _SEMESTER_HEADER = re.compile(r"^\s*Semester\s*[:–—-]\s*(?:[IVX]+|\d+)\b", re.I)
 _PARENTHESIZED_CODE = re.compile(rf"\(({_CODE_TOKEN})\)", re.IGNORECASE)
 _STANDALONE_CODE = re.compile(rf"^\s*({_CODE_TOKEN})\s*$", re.IGNORECASE)
-_UNIT_PREFIX = r"(?:UNIT|MODULE|CHAPTER)\s*[-–—�\s]*"
+_KANNADA_LABEL = r"[\u0C80-\u0CFF][\u0C80-\u0CFF \t]{0,60}"
+_UNIT_PREFIX = rf"(?:{_KANNADA_LABEL}/\s*)?(?:UNIT|MODULE|CHAPTER)\s*[-–—�\s]*"
 _UNIT_HOURS = r"\(?\s*(\d+(?:\.\d+)?)\s*(?:HRS?\.?|HOURS?)\s*\)?"
 _UNIT_HEADING = re.compile(
     rf"^\s*{_UNIT_PREFIX}([IVXLCDM]+|\d+)(?!\w)"
@@ -42,13 +44,19 @@ _COURSE_METADATA = re.compile(
     r"rubric|laboratory experiments)\b",
     re.IGNORECASE,
 )
+_LAB_TABLE = re.compile(r"PART\s*[- ]?A\s+Exp\.\s*No\.?\s+Experiment\s+Description", re.I)
+_LAB_HEADER = re.compile(rf"(?:(?:list\s+of\s+)?lab(?:oratory)?\s+experiments?|{_LAB_TABLE.pattern})\s*:?", re.I)
+_RUBRIC_HEADER = re.compile(r"^\s*rubrics?\s*for\b", re.I)
 _TOPIC_STOP = re.compile(
-    r"^(?:laboratory\s+component|list\s+of\s+laboratory|course\s+outcomes?|reference\s+books?|"
-    r"text\s+books?|rubric\s*for|rubric\s+for|assessment\s*:|cie\s+assessment|see\s+assessment)",
+    rf"^(?:{_KANNADA_LABEL}\(course\s+outcomes?\)|"
+    r"laboratory\s+component|list\s+of\s+laboratory|course\s+outcomes?|reference\s+books?|"
+    r"text\s+books?|assessment\s*(?::|and\s+ev\s*alua\s*tion\s+p\s*a\s*ttern\b)|cie\s+assessment|see\s+assessment)",
     re.IGNORECASE,
 )
-_RUBRIC_HEADER = re.compile(r"^\s*rubric\s*for\b", re.I)
-_COURSE_FOOTER = re.compile(r"^(?:Artificial Intelligence and Machine Learning\s+\d+|[\w &/-]+Courses?\s+Page\s+\d+)$", re.I)
+_COURSE_FOOTER = re.compile(
+    r"(?:Artificial Intelligence and Machine Learning\s+\d+|[\w &/-]+Courses?\s+Page\s+\d+|"
+    r"Department of [\w &/-]+\s+Page\s*\|\s*\d+)", re.I,
+)
 _TOPIC_HEADING = re.compile(
     r"(?:^|\n|(?<=[.;])\s+|(?<=,)\s+)([A-Z][A-Za-z0-9/&()'’+\- \t]{2,90}?):\s*"
 )
@@ -167,6 +175,11 @@ def _is_unit_continuation_title(title: str) -> bool:
     return _UNIT_CONTINUATION_TITLE.fullmatch(title.strip(" :-")) is not None
 
 
+def _ends_teaching(line: str) -> bool:
+    """Apply the same structural boundaries to course selection and topic extraction."""
+    return bool(_TOPIC_STOP.match(line) or _LAB_HEADER.fullmatch(line) or _RUBRIC_HEADER.match(line))
+
+
 def _course_codes_near_line(lines: list[str], index: int) -> tuple[str, ...]:
     """Read contiguous declared aliases, excluding index columns and incidental nearby codes."""
     wrapped_label = (
@@ -220,9 +233,13 @@ def _section_start(lines: list[str], code: int, marker: int | None, previous_cod
     lower = max(marker + 1 if marker is not None else 0, previous_code + 1 if previous_code is not None else 0)
     semester = next((i for i in range(code - 1, lower - 1, -1) if _SEMESTER_HEADER.match(lines[i])), None)
     if marker is not None and (previous_code is None or previous_code < marker):
-        first_unit = next((m for line in lines[lower:code] if (m := _UNIT_HEADING.match(line))), None)
+        # Inspect reconstructed cells but slice the unmodified physical lines below.
+        leading = _coalesced_lines("\n".join(lines[lower:code]))
+        first_unit = next((m for line in leading if (m := _UNIT_HEADING.match(line))), None)
         if first_unit and first_unit[1].upper() in {"I", "1"} and (
-            previous_code is None or any(_TOPIC_STOP.match(line.strip()) for line in lines[previous_code:marker])
+            previous_code is None or any(
+                _ends_teaching(line.strip()) for line in _coalesced_lines("\n".join(lines[previous_code:marker]))
+            )
         ):
             # Some PDF text layers emit all teaching rows before the semester and code cells.
             return marker
@@ -291,6 +308,16 @@ def _coalesced_lines(text: str) -> list[str]:
     while index < len(source):
         line = _clean_profile_line(source[index])
         cursor = index + 1
+        if line.casefold() == "course" and cursor < len(source) and re.match(r"^\s*outcomes?\b", source[cursor], re.I):
+            line = f"{line} {_clean_profile_line(source[cursor])}"
+            cursor += 1
+        if re.fullmatch(r"PART\s*[- ]?A", line, re.I):
+            # Require the experiment columns. Part A alone can introduce teaching content.
+            for end in range(cursor + 1, min(cursor + 3, len(source)) + 1):
+                table = _clean_profile_line(" ".join(source[index:end]))
+                if _LAB_TABLE.fullmatch(table):
+                    line, cursor = table, end
+                    break
         if _UNIT_PREFIX_ONLY.fullmatch(line) and cursor < len(source):
             combined = f"{line} {_clean_profile_line(source[cursor])}"
             if _UNIT_HEADING.fullmatch(combined):
@@ -304,6 +331,13 @@ def _coalesced_lines(text: str) -> list[str]:
             if _UNIT_HOURS_ONLY.fullmatch(hours):
                 line = f"{line} {hours}"
                 cursor += 1
+            elif re.fullmatch(r"(?:Hrs?\.?|Hours?)\s*\)?", hours, re.I):
+                # The numeric cell may be on the numeral line, e.g. "– II 9" followed by "Hrs".
+                combined = f"{line} {hours}"
+                joined = _UNIT_HEADING.fullmatch(combined)
+                if joined and joined.group(3):
+                    line = combined
+                    cursor += 1
 
         result.append(line if cursor > index + 1 else source[index])
         index = cursor
@@ -543,12 +577,12 @@ def extract_syllabus_facts(text: str, limit: int = 500) -> list[SyllabusFact]:
                 seen.add(identity)
                 facts.append(SyllabusFact("unit", line, page, unit, hours))
             continue
-        if re.search(r"list of laboratory experiments|laboratory experiments", line, re.I):
+        if _LAB_HEADER.fullmatch(line):
             in_lab_list = True
-        if in_lab_list and re.match(r"^(?:PART\s*[- ]?B|COURSE OUTCOMES|RUBRIC FOR)", line, re.I):
+        if in_lab_list and (in_assessment_rubric or re.match(r"^(?:PART\s*[- ]?B|COURSE OUTCOMES)", line, re.I)):
             in_lab_list = False
         is_course_title = (
-            not in_assessment_rubric and line.isupper()
+            not in_assessment_rubric and not in_lab_list and line.isupper()
             and len(re.sub(r"[^A-Z]", "", line)) >= 8
             and not re.search(r"\b(?:RUBRIC|PART|COURSE OUTCOMES|LABORATORY|COURSE CODE|TOTAL)\b", line)
         )
@@ -622,7 +656,7 @@ def extract_syllabus_topics(text: str, limit: int = 300) -> list[SyllabusTopic]:
         current_block = _UnitBlock("", None, None)
         blocks.append(current_block)
 
-    for raw_line in source_lines:
+    for index, raw_line in enumerate(source_lines):
         marker = _PAGE_MARKER.match(raw_line)
         if marker:
             next_page = int(marker.group(1))
@@ -665,7 +699,7 @@ def extract_syllabus_topics(text: str, limit: int = 300) -> list[SyllabusTopic]:
                 current_block.lines.append((f"{cleaned_title}:", page))
             continue
 
-        if _TOPIC_STOP.match(line):
+        if _ends_teaching(line):
             if not has_unit_headings:
                 break
             current_block = None
@@ -673,6 +707,10 @@ def extract_syllabus_topics(text: str, limit: int = 300) -> list[SyllabusTopic]:
         if current_block is None:
             continue
         if _COURSE_FOOTER.fullmatch(line):
+            continue
+        if line == "Aerospace Engineering" and index and re.fullmatch(r"\s*Page\s*\|\s*\d+\s*", source_lines[index - 1], re.I):
+            continue
+        if line == "`" or re.fullmatch(r"Page\s*\|\s*\d+", line, re.I):
             continue
         if _COURSE_METADATA.search(line) or re.search(r"\b(?:ISBN|https?://|www\.)\b", line, re.I):
             continue
@@ -717,6 +755,17 @@ def _normalize_topic(value: str, *, repair_wrap: bool = True) -> str:
     return re.sub(r"^(?:and|or)\s+", "", value, flags=re.I).strip(" .:-")
 
 
+def _topic_spans(text: str) -> Iterator[tuple[int, str]]:
+    """Yield each delimited phrase at its first non-space offset before repairing wraps."""
+    cursor = 0
+    for delimiter in _TOPIC_DELIMITER.finditer(text):
+        raw = text[cursor:delimiter.start()]
+        yield cursor + len(raw) - len(raw.lstrip()), raw
+        cursor = delimiter.end()
+    raw = text[cursor:]
+    yield cursor + len(raw) - len(raw.lstrip()), raw
+
+
 def _parse_unit_block(block: _UnitBlock, topics: list[SyllabusTopic], seen: set[str], ignored: set[str], limit: int) -> None:
     """Convert a unit's wrapped prose into heading nodes and comma-delimited child nodes."""
     if not block.lines or len(topics) >= limit:
@@ -741,9 +790,17 @@ def _parse_unit_block(block: _UnitBlock, topics: list[SyllabusTopic], seen: set[
                 return
         return
 
-    prefix = _normalize_topic(body[: matches[0].start()])
-    if prefix and _valid_topic(prefix, ignored):
-        _append_topic(topics, seen, prefix, block.label or None, block.lines[0][1], "topic", None, block.hours, block.sequence, limit)
+    for offset, raw in _topic_spans(body[: matches[0].start()]):
+        candidate = _normalize_topic(raw)
+        if _valid_topic(candidate, ignored):
+            legacy_name = _normalize_topic(raw, repair_wrap=False)
+            _append_topic(
+                topics, seen, candidate, block.label or None, source_page(offset), "topic", None,
+                block.hours, block.sequence, limit,
+                legacy_wrapped_name=legacy_name if legacy_name != candidate else None,
+            )
+            if len(topics) >= limit:
+                return
 
     generic_details = {"introduction", "overview", "example", "examples", "case study", "case studies"}
     active_root: str | None = None
@@ -764,18 +821,11 @@ def _parse_unit_block(block: _UnitBlock, topics: list[SyllabusTopic], seen: set[
         detail_parent = active_root if is_generic_heading else heading
         details_end = matches[index + 1].start() if index + 1 < len(matches) else len(body)
         details = body[match.end() : details_end]
-        cursor = 0
-        spans: list[tuple[int, str]] = []
-        for delimiter in _TOPIC_DELIMITER.finditer(details):
-            spans.append((cursor, details[cursor:delimiter.start()]))
-            cursor = delimiter.end()
-        spans.append((cursor, details[cursor:]))
-        for offset, raw_candidate in spans:
+        for offset, raw_candidate in _topic_spans(details):
             candidate = _normalize_topic(raw_candidate)
             if candidate.casefold() in generic_details or not _valid_topic(candidate, ignored):
                 continue
-            leading_space = len(raw_candidate) - len(raw_candidate.lstrip())
-            candidate_page = source_page(match.end() + offset + leading_space)
+            candidate_page = source_page(match.end() + offset)
             legacy_name = _normalize_topic(raw_candidate, repair_wrap=False)
             _append_topic(
                 topics, seen, candidate, block.label or None, candidate_page, "subtopic",

@@ -105,6 +105,7 @@ REQUIRED_FILES = (
     "backend/migrations/versions/0016_exam_pdf_page_identity.py",
     "backend/migrations/versions/0017_nullable_exam_year.py",
     "backend/migrations/versions/0018_private_object_cleanup.py",
+    "backend/migrations/versions/0019_exam_paper_scopes.py",
     "backend/app/services/syllabus_service.py",
     "backend/tests/test_course_aware_roadmaps.py",
     "backend/tests/test_metrics_protection.py",
@@ -277,11 +278,18 @@ def verify_backup_restore_invariants() -> list[str]:
 def verify_ocr_release_invariants() -> list[str]:
     """Require OCR migration startup, scan coverage, and a real runtime release check."""
     failures: list[str] = []
+    for name in ("Dockerfile", "Dockerfile.ocr"):
+        dockerfile = (ROOT / "backend" / name).read_text(encoding="utf-8")
+        upgrades = re.findall(r"--only-upgrade[ \t]+([^\n&]+)", dockerfile)
+        required = {"libc6", "libc-bin", "libssl3t64", "libzstd1", "login.defs", "openssl",
+                    "openssl-provider-legacy", "passwd", "zlib1g"}
+        missing = required.difference(" ".join(upgrades).split())
+        if missing:
+            failures.append(f"backend/{name} lacks security upgrades for {', '.join(sorted(missing))}")
     ocr_dockerfile = (ROOT / "backend" / "Dockerfile.ocr").read_text(encoding="utf-8")
     for requirement in (
         "COPY backend/entrypoint.sh /app/entrypoint.sh",
         'CMD ["/bin/sh", "/app/entrypoint.sh"]',
-        "--only-upgrade libssl3t64 libzstd1 openssl openssl-provider-legacy zlib1g",
     ):
         if requirement not in ocr_dockerfile:
             failures.append(f"OCR image lacks required release control: {requirement}")

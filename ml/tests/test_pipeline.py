@@ -591,8 +591,19 @@ def test_quiz_paper_restarts_after_scheme_and_skips_its_answered_copy() -> None:
         assert [(q.source_page, q.question_number, q.assessment_type) for q in rows] == [
             (2, "1", "test"), (2, "2", "test"), (2, "3", "test"), (6, "1", "test"),
         ]
-        blanks = text.replace("Ans: 1 ms", "Ans: ____").replace("Ans: 2 ms", "Ans: ____")
-        assert any(q.source_page == 4 for q in parse_question_records(blanks, table_layout=layout))
+        for unpaired in (
+            answered.replace("Ans: 1 ms", "Ans: ____").replace("Ans: 2 ms", "Ans: ____"),
+            answered.replace("July 2024", "August 2024"),
+            answered.replace("signal period", "signal amplitude"),
+        ):
+            other_paper = text.replace(answered, unpaired)
+            assert any(q.source_page == 4 for q in parse_question_records(other_paper, table_layout=layout))
+        # Answer sheets may replace the working instructions or the grading cells.
+        key = answered.replace("first recorded output.", "first recorded output. Justify your result.")
+        changed = text.replace(answered, key)
+        assert [q.source_page for q in parse_question_records(changed, table_layout=layout)] == [2, 2, 2, 6]
+        other = text.replace(answered, key.replace("CS123AB", "CS456AB"))
+        assert any(q.source_page == 4 for q in parse_question_records(other, table_layout=layout))
 
 
 def test_rvce_catalog_has_provenance_and_normalized_program_codes() -> None:

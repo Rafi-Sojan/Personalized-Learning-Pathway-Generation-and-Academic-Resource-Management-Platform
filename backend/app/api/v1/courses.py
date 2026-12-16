@@ -9,7 +9,7 @@ from app.models import Concept, Course as CourseModel, Resource, TopicProgress, 
 from app.models import SyllabusVersion as SyllabusVersionModel
 from app.schemas.course import Course, CourseCreate, SyllabusVersion, SyllabusVersionCreate
 from app.services.audit import record_event
-from app.services.rvce_catalog import get_rvce_catalog
+from app.services.rvce_catalog import canonical_program
 
 router = APIRouter()
 
@@ -65,18 +65,12 @@ def _validated_scope(payload: CourseCreate) -> tuple[str | None, int | None, int
     """Normalize aliases and reject branch/scheme combinations absent from the RVCE manifest."""
     if payload.program_code is None:
         return None, None, None
-    catalog = get_rvce_catalog()
-    raw_code = payload.program_code.strip().upper()
-    aliases = {alias.upper(): item["code"] for item in catalog["program_schemes"] for alias in item.get("aliases", [])}
-    program_code = aliases.get(raw_code, raw_code)
-    program = next((item for item in catalog["program_schemes"] if item["code"] == program_code), None)
-    if program is None:
-        raise HTTPException(status_code=422, detail="Program code is not in the RVCE catalog")
     if payload.scheme_year is None or payload.semester is None:
         raise HTTPException(status_code=422, detail="Program, scheme, and semester must be supplied together")
-    allowed_schemes = set(catalog["common_first_year_schemes"] if payload.semester <= 2 else program["schemes"])
-    if payload.scheme_year not in allowed_schemes:
-        raise HTTPException(status_code=422, detail="Scheme is not catalogued for this RVCE branch and semester")
+    try:
+        program_code = canonical_program(payload.program_code, payload.scheme_year, payload.semester)
+    except ValueError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
     return program_code, payload.scheme_year, payload.semester
 
 

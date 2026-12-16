@@ -1,9 +1,9 @@
 # Test and Verification Specification
 
 **Document ID:** ILR-TST-001
-**Version:** 3.41
+**Version:** 3.43
 **Status:** Implementation-complete development baseline
-**Last reviewed:** 2026-12-11
+**Last reviewed:** 2026-12-16
 
 ## 1. Verification objectives
 
@@ -346,6 +346,18 @@ The review started from `7208821` and inventoried 291 tracked files. It covered 
 | Metrics and gates | Prometheus tests covered a sustained 10% error rate at ten requests per minute, an idle target, unrelated traffic, and the worker alerts. Ranking tests covered repeated recommendations and fractional years. A non-finite CLI threshold failed closed. |
 
 The full corpus replay and remaining academic checks are recorded in [Evaluation §6.10](evaluation.md#610-repository-sweep-and-source-replay).
+
+### 2.47 Combined CIE packets on 2026-12-15
+
+The parser regression in `ml/tests/test_pipeline.py` covers both plain-text and table extraction. After a marking scheme, a numbered CIE or improvement “Test and Quiz Paper” heading with a printed part restarts question extraction. A Bloom's taxonomy levels footer closes the question area. A repeated quiz with the same dated text and at least two filled answer lines starts an answer segment. The next recognized paper ends that segment.
+
+The fixture yields three questions from the CIE and one from the improvement paper. It excludes the answered copy and its continuation. A copy with only one filled answer, a different date, or a changed prompt remains eligible for extraction. The Linux backend and ML test run passed 285 tests and skipped 16 tests requiring additional runtimes or services.
+
+### 2.48 Cross-module verification on 2026-12-16
+
+The Windows run used CPython 3.12, the release scoring CLI and disposable storage. It passed 386 tests and skipped the two service-dependent cases for separate execution. Ruff, mypy on 53 backend files, RVCE validation on 207 candidates, the frontend production build, the 19-asset bundle check and all 43 Chromium tests passed. SQLite upgraded to `0019`, downgraded to `0013` and upgraded again.
+
+The paper-scope API test imports a synthetic paper, checks owner isolation and invalid pages, records two branches, verifies both questions, queries overlapping scopes and removes one attribution. The browser test covers the same editing and filtering controls with simulated responses. The [academic evaluation](evaluation.md#611-ma211tc-source-comparison-on-2026-12-16) and [local staging evidence](staging-release-evidence.md) distinguish source replay from runtime verification.
 
 ## 3. Security-focused tests
 

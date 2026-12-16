@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from collections import Counter
 from collections.abc import Collection
 from dataclasses import dataclass
 from statistics import median
@@ -49,6 +50,11 @@ _DATED_SEE_HEADER = re.compile(
     re.I,
 )
 _CIE_HEADER = re.compile(r"\bCIE\s*[-:–—]?\s*(?P<number>I{1,3}|\d+)\b", re.IGNORECASE)
+_TEST_QUIZ_HEADER = re.compile(
+    r"^[ \t]*(?:CIE[ \t]*[-:–—]?[ \t]*(?P<number>I{1,3}|\d+)\b[ \t]*[-:–—]?|Improvement\b)"
+    r"[ \t]*Test[ \t]+(?:and|&)[ \t]+Quiz[ \t]+Paper[ \t]*$", re.I | re.M,
+)
+_QUIZ_ANSWER = re.compile(r"^[ \t]*Ans(?:wer)?[ \t]*:[ \t]*([^\n]*)$", re.I | re.M)
 _CIE_TABLE_HEADER = re.compile(
     r"(?:^[ \t]*| {3,})CIE[ \t]*[-:–—]?[ \t]*(?P<number>I{1,3}|\d+)"
     r"(?:[ \t]+Maximum[ \t]+marks\b.*|[ \t]*)$",
@@ -67,7 +73,8 @@ _NUMBERED_ADMIN_INSTRUCTION = re.compile(
     r"handwritten,? printed notes\b|answer\s+(?:all|any|five)\b.*\b(?:part|questions?)\b)", re.I,
 )
 _QUESTION_AREA_STOP = re.compile(
-    r"^\s*(?:COURSE\s+OUTCOMES?|CO\s*-?\s*PO\s+MAPPING|BLOOM'?S?\s+TAXONOMY|"
+    r"^\s*(?:(?P<footer>COURSE\s+OUTCOMES?|BT\s+LEVELS?\s+L1\s+L2\s+L3)|"
+    r"CO\s*-?\s*PO\s+MAPPING|BLOOM'?S?\s+TAXONOMY|"
     r"RUBRIC\s+FOR|SCHEME\s*(?:AND|&)\s*SOLUTION)\b",
     re.IGNORECASE,
 )
@@ -120,6 +127,12 @@ _TABLE_OCR_SECOND_SUBPART = re.compile(r"^(\d{1,3})\(6\) {2,}(\S.*)$")
 _TABLE_SUBPART_ROW = re.compile(r"^([a-hA-H]) {3,}(\S.*)$")
 _TABLE_DETACHED_SUBPART = re.compile(r"^( {0,8})(\d{1,3})([a-g])$", re.IGNORECASE)
 _TABLE_RIGHT_FRAGMENT = re.compile(r"(?:L?[0-9Il]{1,2})(?: +(?:L?[0-9Il]{1,2})){0,2}$")
+_TABLE_PAIR = re.compile(r" {3,}(\d{1,2}) {2,}([1-6]) *$")
+_CIE_LABEL = re.compile(r"^ {0,8}([1-9]\d?|[Il])(?:\.([1-9]\d?)|\(?([a-h])\)?|(\(6\)))?(?: {2,}|$)")
+_GRADING_HEADER = re.compile(r"\bM +BT +CO\b", re.I)
+_ROW_OPENING = re.compile(
+    r"^ {4,}(?:Determine|Find|Explain|Calculate|Evaluate|Prove|Use|Show|Obtain|Describe|Solve)\b.{10,}"
+)
 
 
 @dataclass(frozen=True)
@@ -185,7 +198,11 @@ def _question_paper_identity(page_text: str) -> str | None:
     # Standalone CIE titles are common in RVCE marks tables. Require both course
     # metadata and a printed section before using these shorter mastheads.
     has_course_table = has_parts and _COURSE_CODE_HEADER.search(page_text)
-    cie_match = _CIE_HEADER.search(page_text) if question_header else None
+    cie_match = _TEST_QUIZ_HEADER.search(page_text) if has_parts else None
+    if cie_match and not cie_match.group("number"):
+        return "cie:improvement"
+    if cie_match is None and question_header:
+        cie_match = _CIE_HEADER.search(page_text)
     if cie_match is None and has_course_table:
         cie_match = _CIE_TABLE_HEADER.search(page_text)
     if cie_match:
@@ -224,6 +241,39 @@ def _has_solution_page_heading(page_text: str) -> bool:
         heading_lines.append(line)
     # Some PDFs emit the assessment, colon, and scheme title on separate lines.
     return bool(_SCHEME_TITLE.search("\n".join(heading_lines)))
+
+
+def _quiz_signature(page: str) -> tuple[str, dict[str, list[str]]]:
+    """Identify the dated course and numbered stems even when the key wraps differently."""
+    header = re.search(r"\bcourse\b.{1,180}?\bdate\s*:.{1,40}?\b20\d{2}\b", " ".join(page.casefold().split()))
+    if header is None:
+        return "", {}
+    stems = {}
+    for line in page.casefold().splitlines():
+        if match := re.match(r"^\s*(\d{1,2})[.)]?\s+([a-z].*)$", line):
+            words = re.findall(r"\w+", match[2])
+            if len(words) >= 6:
+                stems[match[1]] = words[:6]
+    return header[0], stems
+
+
+def _is_answered_quiz_copy(page: str, original: str) -> bool:
+    """Require multiple filled answers and corroborating text from the closed paper."""
+    if not _TEST_QUIZ_HEADER.search(page) or not re.search(r"\bdate\s*:[^\n]*\b20\d{2}\b", page, re.I):
+        return False
+    filled = sum(any(char.isalnum() for char in answer) for answer in _QUIZ_ANSWER.findall(page))
+    if filled < 2:
+        return False
+    if _QUIZ_ANSWER.sub("", page).casefold().split() == _QUIZ_ANSWER.sub("", original).casefold().split():
+        return True
+    # A worked copy may change instructions or BT cells and continue across pages.
+    # Three independently answered prompts must agree with the same dated course.
+    if filled < 3 or not _TEST_QUIZ_HEADER.search(original):
+        return False
+    header, stems = _quiz_signature(page)
+    prior_header, prior_stems = _quiz_signature(original)
+    return bool(header and header == prior_header and len(stems) >= 3
+                and all(prior_stems.get(number) == words for number, words in stems.items()))
 
 
 def _is_worked_copy(page: str, original: str) -> bool:
@@ -326,7 +376,9 @@ def _clean_prompt_line(line: str, *, table_layout: bool = False) -> tuple[str, f
     return compact, None
 
 
-def _table_marks_columns(page_lines: list[str], page_width: int) -> tuple[float, float, float] | None:
+def _table_marks_columns(
+    page_lines: list[str], page_width: int, *, cie: bool = False,
+) -> tuple[float, float, float] | None:
     """Locate repeated M/BT/CO columns before interpreting trailing numeric text as marks."""
     matches = [
         match
@@ -336,6 +388,14 @@ def _table_marks_columns(page_lines: list[str], page_width: int) -> tuple[float,
     if len(matches) < 3:
         return None
     center = median(match.start(1) for match in matches)
+    if cie:
+        # A second, stretched block can outnumber the aligned rows. Anchor on
+        # three identical leading triplets only if they form a unique mode.
+        locations = [(match.start(1), match.start(2), match.start(3)) for match in matches]
+        modes = Counter(locations).most_common(2)
+        if (len(modes) == 2 and modes[0][1] > modes[1][1] and locations[:3] == [modes[0][0]] * 3
+                and center - locations[0][2] > page_width * 0.08):
+            return locations[0]
     stable = [match for match in matches if abs(match.start(1) - center) <= page_width * 0.08]
     if len(stable) < 3:
         return None
@@ -412,6 +472,131 @@ def _rejoin_detached_table_subparts(
             lines[detached_index] = ""
 
 
+def _aligned_grade(line: str, columns: tuple[float, float, float]) -> re.Match[str] | None:
+    """Require an M digit and an independently aligned BT or CO cell in a skewed table."""
+    match = _TABLE_MARKS.search(line) or _TABLE_PAIR.search(line)
+    m, bt, co = columns
+    margin = min(bt - m, co - bt) / 2
+    if not match or abs(match.start(1) - m) >= margin:
+        return None
+    if len(match.groups()) == 3:
+        return match if abs(match.start(2) - bt) < margin and abs(match.start(3) - co) < margin else None
+    return match if min(abs(match.start(2) - x) for x in (bt, co)) < margin else None
+
+
+def _recover_stretched_columns(
+    lines: list[str], first: int, stop: int, labels: list[int], columns: tuple[float, float, float],
+    grades: dict[int, float],
+) -> None:
+    """Accept repeated right-shifted triplets with the printed header and stable inter-cell distances."""
+    header = next((match for line in lines[first:labels[0]] if (match := _GRADING_HEADER.search(line))), None)
+    if not header:
+        return
+    m, bt, co = columns
+    if min(bt - m, co - bt) < 4:
+        return
+    supported = []
+    for left, right in zip(labels, [*labels[1:], stop]):
+        cells = [(i, match) for i in range(left, right) if (match := _TABLE_MARKS.search(lines[i]))]
+        if len(cells) != 1 or left in grades:
+            continue
+        i, match = cells[0]
+        if (match.start(1) > co and abs(match.start(1) - header.start()) <= (co - m) * 2.5
+                and abs(match.start(2) - match.start(1) - (bt - m)) <= 2
+                and abs(match.start(3) - match.start(2) - (co - bt)) <= 2
+                and match.start(1) - match.start() >= 8):
+            supported.append((left, i, match))
+    if len(supported) >= 3:
+        for left, i, match in supported:
+            grades[left] = float(match[1])
+            lines[i] = lines[i][:match.start()]
+
+
+def _recover_cie_section(
+    lines: list[str], first: int, part: str, columns: tuple[float, float, float],
+    grades: dict[int, float], inferred: dict[int, str],
+) -> None:
+    """Associate displaced cells within one section, recording inferred labels separately."""
+    stop = first
+    labels: dict[int, tuple[int, str]] = {}
+    scored: dict[int, re.Match[str]] = {}
+    while stop < len(lines):
+        line = lines[stop]
+        if _part_from_line(line.strip()) or _TABLE_FOOTER.match(line) or _QUESTION_AREA_STOP.match(line):
+            break
+        if _IGNORED_SEPARATOR.fullmatch(line):
+            return
+        label = _CIE_LABEL.match(line)
+        if label and (part == "A") == bool(label[2]):
+            number = 1 if label[1] in {"I", "l"} else int(label[1])
+            labels[stop] = number, "b" if label[4] else label[3] or ""
+        elif part == "B" and re.match(r"^ {0,8}(?:\d|[a-h][.)]? {2,})", line):
+            # An unfamiliar label or continuation makes the numbering ambiguous.
+            return
+        if grade := _aligned_grade(line, columns):
+            scored[stop] = grade
+        stop += 1
+    if len(labels) < 3:
+        return
+
+    # A slanted scan can put the right side of several rows one line above
+    # their left labels. Require evidence at the first row to distinguish
+    # this from a table that puts each grade below the preceding prompt.
+    indices = list(labels)
+    shifted = [i for i in labels if i - 1 in scored and i - 1 not in labels and i not in scored
+               and len(lines[i - 1]) - len(lines[i - 1].lstrip()) >= columns[0] * .35
+               and not _TABLE_MARKS.search(lines[i])]
+    leading = indices[0] in shifted or _aligned_single_mark(lines[indices[0]], columns, int(columns[2]))
+    if leading and len(shifted) >= 2:
+        for i in shifted:
+            grade = scored.pop(i - 1)
+            grades[i] = float(grade[1])
+            lines[i - 1] = lines[i - 1][:grade.start()]
+    if part == "A":
+        return
+    _recover_stretched_columns(lines, first, stop, indices, columns, grades)
+    majors = list(dict.fromkeys(number for number, _ in labels.values()))
+    if len(majors) < 3 or list(labels.values()) != sorted(set(labels.values())):
+        return
+    for pos, right in enumerate(indices):
+        number, subpart = labels[right]
+        left = indices[pos - 1] if pos else first - 1
+        prior = labels[left][0] if pos else 0
+        if number != prior + 2 or subpart not in {"", "a"} or (right not in grades and right not in scored):
+            continue
+        if left >= first and left not in grades and left not in scored:
+            continue
+        candidates = [i for i in range(left + 1, right) if i in scored]
+        if len(candidates) != 1:
+            continue
+        i = candidates[0]
+        grade = scored[i]
+        prompt = i if _ROW_OPENING.match(lines[i][:grade.start()]) else i + 1
+        if prompt >= right or not _ROW_OPENING.match(lines[prompt]) or (prompt != i and i != first):
+            continue
+        inferred[prompt] = str(prior + 1)
+        grades[prompt] = float(grade[1])
+        lines[i] = lines[i][:grade.start()]
+
+    # A distinct CO on the last labelled sibling and a complete new grading
+    # row before a printed footer can delimit an otherwise merged final prompt.
+    last = indices[-1]
+    number, sibling = labels[last]
+    if (stop == len(lines) or not _TABLE_FOOTER.match(lines[stop]) or sibling != "b"
+            or labels[indices[-2]] != (number, "a") or majors != list(range(majors[0], number + 1))
+            or last + 2 >= stop or last in grades or last in scored):
+        return
+    outcome = _TABLE_SINGLE_MARK.search(lines[last])
+    final_grade = scored.get(last + 1)
+    if (not outcome or abs(outcome.start(1) - columns[2]) > 1 or not final_grade or len(final_grade.groups()) != 3
+            or final_grade[3] == outcome[1] or not re.match(r"^ {4,}[A-Za-z].{20,}", lines[last + 1][:final_grade.start()])
+            or not re.match(r"^ {4,}[a-z]{2}", lines[last + 2])
+            or any(_TABLE_MARKS.search(line) for line in lines[last + 2:stop])):
+        return
+    lines[last] = lines[last][:outcome.start()]
+    inferred[last + 1] = str(number + 1)
+
+
 def parse_question_records(
     text: str, *, part_a_is_quiz: bool = False, table_layout: bool = False,
     plain_pages: Collection[int] = (),
@@ -425,6 +610,7 @@ def parse_question_records(
     current_number: str | None = None
     current_subpart: str | None = None
     current_marks: float | None = None
+    label_inferred = False
     see_table_marks: list[float] = []
     current_page: int | None = None
     question_page: int | None = None
@@ -433,7 +619,7 @@ def parse_question_records(
     last_major_number: str | None = None
     current_paper_identity: str | None = None
     cie_title_page = ""
-    ended_with_outcomes = False
+    ended_with_footer = False
     in_solution_pages = False
     awaiting_part_after_instructions = False
     decimal_quiz_labels = False
@@ -442,6 +628,7 @@ def parse_question_records(
     def flush_question() -> None:
         """Append one normalized question when the active buffer contains a real prompt."""
         nonlocal current_lines, current_marks, current_number, current_subpart, question_page, question_assessment
+        nonlocal label_inferred
         prompt = re.sub(r"\s+", " ", " ".join(current_lines)).strip(" \t-:")
         if question_in_table and question_assessment == "see":
             # A printed SEE row has one M/BT/CO triplet. Extra triplets can
@@ -463,11 +650,13 @@ def parse_question_records(
                     # A continuation page can contain a different header or a
                     # PDF-extraction artefact and must not relabel this row.
                     assessment_type=question_assessment,
-                    source_extraction_partial=waiting_for_option_number and current_number is None,
+                    source_label_inferred=label_inferred,
+                    source_extraction_partial=label_inferred or (waiting_for_option_number and current_number is None),
                 )
             )
         current_lines = []
         current_marks = None
+        label_inferred = False
         see_table_marks.clear()
         current_number = None
         current_subpart = None
@@ -478,10 +667,12 @@ def parse_question_records(
         has_solution_header = _has_solution_page_heading(page_text)
         paper_identity = _question_paper_identity(page_text)
         has_question_header = paper_identity is not None
-        worked_copy = (ended_with_outcomes and cie_title_page and paper_identity == current_paper_identity
-                       and _is_worked_copy(page_text, cie_title_page))
-        ended_with_outcomes = False
-        if worked_copy:
+        paired = ended_with_footer and cie_title_page and paper_identity == current_paper_identity
+        ended_with_footer = False
+        if paired and _is_answered_quiz_copy(page_text, cie_title_page):
+            # The answer key can continue without a masthead until the next paper.
+            has_solution_header = True
+        elif paired and _is_worked_copy(page_text, cie_title_page):
             # Exclude the corroborated page only. Later papers need no special restart.
             continue
         if has_solution_header:
@@ -517,15 +708,25 @@ def parse_question_records(
         page_in_table = table_layout and page_number not in plain_pages
         page_lines = page_text.splitlines()
         page_width = max((len(line.rstrip()) for line in page_lines), default=0)
-        marks_columns = _table_marks_columns(page_lines, page_width) if page_in_table else None
+        marks_columns = _table_marks_columns(page_lines, page_width, cie=current_assessment == "test") if page_in_table else None
+        grades: dict[int, float] = {}
+        inferred: dict[int, str] = {}
         label_index: int | None = None
         for line_index, raw_line in enumerate(page_lines):
-            table_marks = None
+            table_marks = grades.get(line_index)
             if page_in_table:
                 if _TABLE_FOOTER.match(raw_line):
                     flush_question()
                     break
                 marks_match = _TABLE_MARKS.search(raw_line)
+                if marks_match is None and marks_columns and current_assessment == "see":
+                    # A short differential may follow the grading columns in PDF reading order.
+                    stem, _, tail = raw_line.rpartition(" ")
+                    if re.fullmatch(r"d[A-Za-z]", tail):
+                        grade = _aligned_grade(stem, marks_columns)
+                        if grade and len(grade.groups()) == 3:
+                            raw_line = stem[:grade.start()] + " " + tail
+                            table_marks = float(grade[1])
                 if marks_match and marks_columns and marks_match.start(1) >= page_width * 0.35:
                     aligned = [abs(marks_match.start(index) - column) <= page_width * 0.08 for index, column in enumerate(marks_columns, start=1)]
                     # A skewed scan can displace the first cell while BT and CO remain aligned.
@@ -545,8 +746,8 @@ def parse_question_records(
                 if table_marks is not None and question_assessment == "see" and question_page == current_page:
                     see_table_marks.append(table_marks)
                 continue
-            if _QUESTION_AREA_STOP.match(line):
-                ended_with_outcomes = bool(re.match(r"^course\s+outcomes?\b", line, re.I))
+            if stop := _QUESTION_AREA_STOP.match(line):
+                ended_with_footer = bool(stop.group("footer"))
                 flush_question()
                 break
             if _INSTRUCTIONS_HEADER.match(line):
@@ -581,6 +782,8 @@ def parse_question_records(
                     decimal_quiz_labels = part_label is not None or label_count >= 2
                 if marks_columns and part == "B":
                     _rejoin_detached_table_subparts(page_lines, page_width, marks_columns[0], line_index)
+                if marks_columns and current_assessment == "test" and part in {"A", "B"}:
+                    _recover_cie_section(page_lines, line_index + 1, part, marks_columns, grades, inferred)
                 if part_label:
                     current_number = part_label.group(1)
                     question_page = current_page
@@ -622,6 +825,8 @@ def parse_question_records(
                                     # Without coordinates, a completed mark is evidence that a
                                     # punctuated letter starts a new row instead of an inner list.
                                     previous_subpart=current_subpart if not page_in_table and current_marks is not None else None)
+            if line_index in inferred:
+                start = _QuestionStart(inferred[line_index], None, line)
             if start is None and table_label:
                 subpart_row = _TABLE_SUBPART_ROW.match(raw_line.lstrip())
                 misread_b = _TABLE_OCR_SECOND_SUBPART.match(raw_line.lstrip())
@@ -648,6 +853,7 @@ def parse_question_records(
                         and marks_columns and current_assessment == "test" and current_part in {"A", "B"}):
                     current_marks = _wrapped_cie_mark(page_lines, label_index, line_index, marks_columns)
                 flush_question()
+                label_inferred = line_index in inferred
                 label_index = line_index if table_label and start.remainder else None
                 current_number = start.number
                 current_subpart = start.subpart

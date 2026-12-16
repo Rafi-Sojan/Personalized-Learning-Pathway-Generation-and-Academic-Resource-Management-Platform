@@ -127,11 +127,15 @@ export type HistoricalFrequency = {
   year_from: number | null
   year_to: number | null
   unit_label?: string | null
+  units?: { unit_label: string; question_count: number; total_marks: number; missing_marks_count: number; retained_pdf_count: number }[]
+  mapped_without_unit_count?: number
   topics: (HistoricalOccurrences & {
     topic_key: string
     topic_name: string
     unit_label?: string | null
     repeat_count: number
+    retained_pdf_count?: number
+    missing_marks_count?: number
     last_seen: number | null
     total_marks: number
   })[]

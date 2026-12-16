@@ -1,9 +1,9 @@
 # Academic Review Protocol
 
 **Document ID:** ILR-ACR-001  
-**Version:** 1.6  
+**Version:** 1.8
 **Status:** Review procedure; external academic decisions remain required  
-**Last reviewed:** 2026-12-06
+**Last reviewed:** 2026-12-16
 
 ## 1. Purpose and decision boundary
 
@@ -32,7 +32,46 @@ Generate the source catalog worksheets without any application credentials:
 python scripts/export_rvce_review_packet.py --output-dir review-packets/catalog-2026-11-25
 ```
 
-The command validates the candidate input before creating `rvce-course-review.csv` and `rvce-course-conflicts-review.csv`. The 207 candidate rows and two conflicts stay pending until their decisions are completed and validated through the catalog workflow. Use a unique, empty output directory for every export: the exporter rejects both its own existing filenames and any unrelated pre-existing entry, so a new packet cannot be mixed with prior evidence. Archive or retain a completed packet according to the approved evidence process rather than exporting over it.
+The command validates the candidate input before creating `rvce-course-review.csv` and `rvce-course-conflicts-review.csv`. The 207 candidates and two quarantined alternatives stay pending until their decisions are completed and validated through the catalog workflow. Use a unique, empty output directory for every export. The exporter rejects both its own existing filenames and any unrelated pre-existing entry. Retain completed packets in the approved evidence store.
+
+#### 3.1.1 Offline coverage and unresolved decisions
+
+Run the following from the repository root before circulating a packet. The first command summarizes the inventory. The second emits the full JSON review queues to standard output. Both use local files and leave the catalog, learner database and review decisions unchanged.
+
+```bash
+python scripts/review_rvce_catalog.py --summary
+python scripts/review_rvce_catalog.py
+```
+
+For an explicit comparison, repeat `--scope PROGRAM:YEAR:SEMESTER` for each cell in the dated scope record. For example, `--scope CV:2025:4 --scope CS:2022:1` exercises a conflict and a shared first-year pool. These examples carry no scope decision. The `requested_scope` section lists next actions separately from the full inventory. Canonical codes and aliases share a cell. A shared pool contributes zero branch candidates until mapped. Never sum the same pool across branches. For an absent source, obtain authorized evidence. For an inventoried term with no candidates, investigate extraction against the original.
+
+Retain the report privately with the source revision, scope record and corresponding packet. Compare `input_sha256` for the exact candidate, conflict, catalog, schema and inventory file bytes before reconciling runs. Use identical `--candidates` and `--conflicts` paths for the report and exporter when overriding defaults. The report checks pending status, schema, source URL, filename, checksum, page bounds and program/scheme/semester against inventory metadata. It rejects overlapping queues and groups without competing titles. A zero exit means the report was generated. PDF contents, rights, cohort, completeness and academic acceptance require separate evidence.
+
+#### 3.1.2 Inventory review on 2026-12-15
+
+The eight inventoried PDFs each have pending rows in both listed semesters, covering 16 inventory cells. The 137 branch-specific and 70 unmapped rows total **207 pending candidates**. The two quarantined records are additional. Each full-report queue preserves worksheet keys, source file, page, digest and blank decision fields.
+
+Two consecutive default runs under Windows CPython 3.12.10 produced identical JSON output bytes with SHA-256 `edfac525aa09b1adb76d1e9fecf459af0fd367535de45e533b17e41b8031cecd`. Checkout and output line endings affect byte digests. Compare the parsed queues and inventory counts when environments differ.
+
+| Program or pool | Scheme | Sem 1 | Sem 2 | Sem 3 | Sem 4 | Pending |
+|---|---:|---:|---:|---:|---:|---:|
+| BE-UNMAPPED | 2022 | 40 | 10 | — | — | 50 |
+| BE-UNMAPPED | 2025 | 11 | 9 | — | — | 20 |
+| AI | 2022 | — | — | 8 | 17 | 25 |
+| AS | 2022 | — | — | 7 | 8 | 15 |
+| AS | 2025 | — | — | 17 | 14 | 31 |
+| BT | 2022 | — | — | 4 | 6 | 10 |
+| BT | 2025 | — | — | 10 | 21 | 31 |
+| CV | 2025 | — | — | 15 | 10 | 25 |
+
+A dash indicates a semester outside that inventory entry. Six inventoried cells with 87 candidates lack a matching program-specific entry in the catalog document matrix (AS, BT and CV, 2025, semesters 3 and 4). The catalog owner must reconcile the index and inventory. No institutional coverage percentage can be established from this inventory alone.
+
+1. **RVCE-01 and DATA-01** remain open. Obtain the signed cohort, branches, scheme and semesters, source authorization and completeness record. Verify the actual PDFs against inventory digests before academic review.
+2. **RVCE-02** requires checking each `branch_review` and `first_year_review` row against its source page, including code, title, semester and credit interpretation. Prioritize the 28 `title_semester_review_keys` where a slash and numeral lead the title. These include 27 first-year 2022 semester 1 rows and `BT:2022:3:ME232TB` on page 36. Check whether a semester heading entered the title. Preserve the extracted value until adjudication.
+3. **RVCE-03** has one `conflict_review` group, `CV:2025:4:CV247TAE`. Compare “Smart and Sustainable Cities” on page 65 with “Advanced Concrete Technologies” on page 67 of the same Civil Engineering PDF. Record a disposition for each alternative and cite the authoritative code, title and page or defer the group. Neither alternative counts toward the 10 pending CV semester 4 candidates.
+4. **RVCE-04** requires checking each of the 70 `first_year_review` keys against the applicable stream tables. Record the table page, source digest, rationale and a separate decision for every applicable selected branch. The candidate worksheet has one program field. Retain additional branch decisions in the evidence store under the same key. Course prefixes and common-year membership cannot establish applicability. Keep unresolved rows unmapped.
+
+Use the procedure in §4 for reviewer identity, dates and submission. Rerunning this report on unchanged inputs reproduces the pending queues. It does not consume completed worksheets or inspect live publication status.
 
 ### 3.2 Course evidence packet
 

@@ -18,7 +18,7 @@ from typing import Literal
 from .text_cleaner import canonical_key, clean_text
 
 
-MATCHER_VERSION = "rvce-hybrid-lexical-v4"
+MATCHER_VERSION = "rvce-hybrid-lexical-v5"
 
 _STOP_WORDS = {
     "a", "an", "and", "are", "as", "at", "be", "briefly", "by", "can", "define",
@@ -33,6 +33,37 @@ _LABEL_DETAIL = re.compile(
     re.IGNORECASE,
 )
 _LABEL_TAIL = re.compile(r"\s+(?:methods?|analysis|and problems?)$", re.IGNORECASE)
+_UNIT_NUMBERS = {roman: str(number) for number, roman in enumerate(
+    ("i", "ii", "iii", "iv", "v", "vi", "vii", "viii", "ix", "x"), 1
+)}
+_UNIT_MARKER = re.compile(r"\bunit (i{1,3}|iv|vi{0,3}|ix|x|[1-9][0-9]?)\b")
+
+# Require BOTH the printed syllabus expression and a bounded question cue.
+# Keep these outside canonical_key so OCR repairs cannot change source identities.
+_MATH_CUES = (
+    ("matrix rank", r"rank of (?:matrices|a matrix)", r"rank (?:of (?:the |a )?|ofa )matrix"),
+    ("paired eigenvector and eigenvalue", r"eigenvalues? and eigenvectors?",
+     r"eigenvectors?(?: \w+){0,6} eigenvalues?|eigenvalues?(?: \w+){0,6} eigenvectors?"),
+    ("consistency of an equation system", r"consistency of (?:a )?system of linear equations",
+     r"consistency(?: \w+){0,4} system of (?:linear )?equations"),
+    ("Jacobian", r"jacobians?(?: properties|$)", r"jacobians?"),
+    ("joined least squares wording", r"method of least squares", r"method ofleast squares"),
+    ("regression line", r"linear regression", r"regression lines?|lines? of regressions?"),
+    ("three distinct Cartesian differentials", r"triple integrals?",
+     r"(?:evaluate|integral)(?: \w+){0,12} (?:dx (?:dy dz|dz dy)|dy (?:dx dz|dz dx)|dz (?:dx dy|dy dx))"),
+)
+_CUE_PATTERNS = tuple(
+    (reason, re.compile(rf"\b(?:{label})\b"), re.compile(rf"\b(?:{cue})\b"))
+    for reason, label, cue in _MATH_CUES
+)
+_NONLINEAR = re.compile(r"\b(?:non ?linear|logistic|polynomial|quadratic|exponential)\b")
+_LINEAR_TOPIC = re.compile(r"\blinear (?:regression|equations)\b")
+_FOUR_DIFFERENTIALS = re.compile(r"\bd[a-z](?: d[a-z]){3}\b")
+
+
+def _units(key: str) -> set[str]:
+    """Read explicit unit markers only, excluding bare Roman subparts and variables."""
+    return {_UNIT_NUMBERS.get(value, value) for value in _UNIT_MARKER.findall(key)}
 
 
 @dataclass(frozen=True)
@@ -121,6 +152,8 @@ class _IndexedConcept:
     alias_keys: tuple[str, ...]
     alias_tokens: tuple[tuple[str, ...], ...]
     source_phrases: tuple[str, ...]
+    cues: tuple[tuple[str, re.Pattern[str]], ...]
+    unit: str | None
     acronyms: tuple[str, ...]
     context_tokens: tuple[str, ...]
     context_acronyms: tuple[str, ...]
@@ -161,7 +194,7 @@ def _acronym(tokens: Sequence[str]) -> str | None:
     words = [token for token in tokens if token not in _STOP_WORDS and token.isalnum()]
     if 2 <= len(words) <= 8:
         value = "".join(word[0] for word in words)
-        if 2 <= len(value) <= 10:
+        if 2 <= len(value) <= 10 and value not in _STOP_WORDS and value != "if" and value not in _UNIT_NUMBERS:
             return value
     return None
 
@@ -213,13 +246,16 @@ def _best_character_window(prompt_tokens: Sequence[str], candidate_key: str, can
 
 
 def _exact_concept_phrases(prompt_key: str, standardized: str, concept: _IndexedConcept) -> tuple[str, ...]:
-    """Return token-bounded names or aliases from one concept that occur in the prompt."""
+    """Include supported shorthand in the competing-topic check even outside the shortlist."""
     variants = (concept.name_key, *concept.alias_keys)
     matched = (
         *(" ".join(topic_tokens(variant)) for variant in variants if _contains_phrase(prompt_key, variant)),
         *(phrase for phrase in concept.source_phrases if _contains_phrase(standardized, phrase)),
+        *(" ".join(topic_tokens(hit.group())) for _, cue in concept.cues if (hit := cue.search(prompt_key))),
     )
-    return tuple(filter(None, matched))
+    return tuple(filter(None, matched)) or tuple(
+        value for value in concept.acronyms if _contains_phrase(prompt_key, value)
+    )
 
 
 def _source_phrases(name: str) -> tuple[str, ...]:
@@ -231,9 +267,13 @@ def _source_phrases(name: str) -> tuple[str, ...]:
     leading = re.match(r"^([A-Za-z]+)", label)
     repeated_heading = rf"|[-–—]\s*(?={re.escape(leading.group(1))}\b)" if leading else ""
     fragments = [label, *re.split(r"\s+and\s+|\s+or\s+" + repeated_heading, label, flags=re.IGNORECASE)]
-    method = re.search(r"\b(?:by|using)\s+(?:method of\s+)?(.+)$", label, re.IGNORECASE)
+    method = re.search(r"\b(?:(?:by|using)\s+(?:method of\s+)?|method of\s+)(.+)$", label, re.IGNORECASE)
     if method:
         fragments.append(method.group(1))
+    # Coordinated possessives share the printed noun, e.g. Taylor's and Maclaurin's series.
+    shared = re.fullmatch(r"([a-z]+)['’]s and [a-z]+['’]s (.+)", label, re.IGNORECASE)
+    if shared:
+        fragments.append(f"{shared[1]} {shared[2]}")
     original = " ".join(topic_tokens(name))
     variants = dict.fromkeys(" ".join(topic_tokens(fragment)) for fragment in fragments)
     return tuple(variant for variant in variants if variant != original and len(variant.split()) >= 2)
@@ -275,6 +315,7 @@ class ConceptMatcher:
             if document.concept_id and canonical_key(document.name):
                 unique.setdefault(document.concept_id, document)
         self._concepts = tuple(self._index(document) for document in unique.values())
+        self._units_by_id = {item.source.concept_id: item.unit for item in self._concepts}
         self._name_frequency = Counter(indexed.name_key for indexed in self._concepts)
         document_frequency: Counter[str] = Counter()
         for indexed in self._concepts:
@@ -300,7 +341,9 @@ class ConceptMatcher:
         explicit_acronyms = tuple(
             key for key in alias_keys if " " not in key and 2 <= len(key) <= 10
         )
-        context_tokens = topic_tokens(" ".join(filter(None, (concept.parent_name, concept.unit_label))))
+        context_tokens = topic_tokens(concept.parent_name or "")
+        unit_key = canonical_key(concept.unit_label or "").removeprefix("unit ")
+        unit = _UNIT_NUMBERS.get(unit_key, unit_key) if _UNIT_MARKER.fullmatch(f"unit {unit_key}") else None
         context_acronym = _acronym(topic_tokens(concept.parent_name or ""))
         weighted_tokens = [*name_tokens]
         for tokens in alias_tokens:
@@ -312,6 +355,8 @@ class ConceptMatcher:
             alias_keys=alias_keys,
             alias_tokens=alias_tokens,
             source_phrases=_source_phrases(concept.name),
+            cues=tuple((reason, cue) for reason, label, cue in _CUE_PATTERNS if label.search(name_key)),
+            unit=unit,
             acronyms=tuple(dict.fromkeys(filter(None, (primary_acronym, *alias_acronyms, *explicit_acronyms)))),
             context_tokens=context_tokens,
             context_acronyms=tuple(filter(None, (context_acronym,))),
@@ -343,7 +388,9 @@ class ConceptMatcher:
         numerator = sum(self._idf.get(term, 1.0) for term in overlap)
         return (numerator / denominator if denominator else 0.0), tuple(sorted(overlap))
 
-    def _score(self, prompt_key: str, prompt_tokens: tuple[str, ...], concept: _IndexedConcept) -> MatchCandidate:
+    def _score(
+        self, prompt_key: str, prompt_tokens: tuple[str, ...], concept: _IndexedConcept, units: set[str],
+    ) -> MatchCandidate:
         """Combine independent signals and retain a human-readable evidence trail."""
         query = set(prompt_tokens)
         variants = (concept.name_tokens, *concept.alias_tokens)
@@ -354,6 +401,7 @@ class ConceptMatcher:
         primary_phrase = _contains_phrase(prompt_key, concept.name_key)
         alias_phrase = any(_contains_phrase(prompt_key, alias) for alias in concept.alias_keys)
         source_phrase = any(_contains_phrase(" ".join(prompt_tokens), variant) for variant in concept.source_phrases)
+        cue_match = next((reason for reason, cue in concept.cues if cue.search(prompt_key)), None)
         prompt_raw_tokens = set(prompt_key.split())
         acronym_match = next((value for value in concept.acronyms if value in prompt_raw_tokens), None)
         phrase = 1.0 if primary_phrase and len(concept.name_tokens) > 1 else 0.76 if primary_phrase else 0.92 if alias_phrase else 0.88 if acronym_match else 0.0
@@ -372,6 +420,8 @@ class ConceptMatcher:
         score = 0.36 * coverage + 0.21 * lexical + 0.21 * phrase + 0.11 * character + 0.11 * context
         if acronym_match:
             score = max(score, 0.78 + 0.06 * context)
+        if cue_match:
+            score = max(score, 0.76)
         if source_phrase:
             # A multiword match from the source can survive long assessment
             # qualifiers, but competing topics still pass through review.
@@ -390,6 +440,19 @@ class ConceptMatcher:
         # cannot bypass the ambiguity margin applied by ``match``.
         if character >= 0.65 and coverage < 0.8:
             score = max(score, 0.58 + (character - 0.65) * 1.2)
+        # Unit evidence can separate two supported labels, never create a match.
+        unit_match = concept.unit in units and len(units) == 1 and (
+            primary_phrase or alias_phrase or source_phrase or cue_match is not None
+        )
+        if unit_match:
+            score += 0.10
+        elif len(units) == 1 and concept.unit and concept.unit not in units:
+            score -= 0.10
+        # Canonicalization separates "non-linear", exposing a misleading exact phrase.
+        if _LINEAR_TOPIC.search(concept.name_key) and _NONLINEAR.search(prompt_key) and not _NONLINEAR.search(concept.name_key):
+            score = 0.0
+        if cue_match and _FOUR_DIFFERENTIALS.search(prompt_key) and "triple integral" in concept.name_key:
+            score = 0.0
         score = round(min(1.0, max(0.0, score)), 4)
 
         evidence: list[str] = []
@@ -399,12 +462,16 @@ class ConceptMatcher:
             evidence.append("exact alias phrase")
         if source_phrase:
             evidence.append("exact phrase within syllabus label")
+        if cue_match:
+            evidence.append(f"syllabus cue: {cue_match}")
+        if unit_match:
+            evidence.append("explicit unit")
         if acronym_match:
             evidence.append(f"acronym {acronym_match.upper()}")
         if matched_terms:
             evidence.append(f"matched terms: {', '.join(matched_terms[:8])}")
         if context_terms or context_acronym:
-            evidence.append("parent or unit context")
+            evidence.append("parent context")
         if character >= 0.65 and coverage < 0.8:
             evidence.append("OCR-tolerant phrase similarity")
         return MatchCandidate(
@@ -425,7 +492,8 @@ class ConceptMatcher:
         prompt_key, prompt_tokens = _bounded_prompt(prompt, self.config.max_prompt_tokens)
         if not prompt_tokens or not self._concepts:
             return ()
-        candidates = [self._score(prompt_key, prompt_tokens, concept) for concept in self._concepts]
+        units = _units(prompt_key)
+        candidates = [self._score(prompt_key, prompt_tokens, concept, units) for concept in self._concepts]
         candidates.sort(
             key=lambda item: (-item.score, -item.coverage, -len(item.matched_terms), item.name.casefold(), item.concept_id)
         )
@@ -455,6 +523,13 @@ class ConceptMatcher:
             return ConceptMatch(
                 "ambiguous", None, "Unmapped", best.score, margin, candidates,
                 "The question contains multiple distinct exact syllabus concepts; review is required.",
+            )
+        units = _units(prompt_key)
+        best_unit = self._units_by_id[best.concept_id]
+        if len(units) > 1 or (units and best_unit and best_unit not in units):
+            return ConceptMatch(
+                "ambiguous", None, "Unmapped", best.score, margin, candidates,
+                "Conflicting unit evidence requires review.",
             )
         if best.score < self.config.minimum_score:
             return ConceptMatch(

@@ -1,9 +1,9 @@
 # ML, Scheduling, and Scoring Design Specification
 
 **Document ID:** ILR-ML-001
-**Version:** 3.6
+**Version:** 3.7
 **Status:** Implementation-complete development baseline
-**Last reviewed:** 2026-12-11
+**Last reviewed:** 2026-12-16
 
 ## 1. Purpose
 
@@ -45,7 +45,11 @@ API response and persisted study plan
 
 ## 4. Hybrid concept matcher
 
-Historical-question attribution uses matcher version `rvce-hybrid-lexical-v4`. One matcher is built for the verified concepts in the selected course and reused for every question in an import. The feature ensemble is:
+Historical-question attribution uses `rvce-hybrid-lexical-v5`. The importer builds one matcher from verified concepts in the selected course and reuses it for every question. Existing mappings retain the version recorded at import.
+
+Explicit unit markers can disambiguate an already supported syllabus label. A conflicting unit or multiple printed units produce an abstention. Mathematical cues require a corresponding syllabus expression. Examples include the rank of a matrix, eigenvalue and eigenvector pairs, a Jacobian, and three differentials in a triple integral. Guards prevent a nonlinear qualifier from producing an exact linear match. The [source comparison](evaluation.md#611-ma211tc-source-comparison-on-2026-12-16) reports suggested assignments and shortlist retrieval separately.
+
+The scoring features include the following.
 
 1. Unicode NFKC normalization, technical punctuation normalization, conservative morphology, and removal of common examination-command words.
 2. Corpus-aware BM25-style term rarity so specific syllabus phrases outrank generic parent labels.
@@ -67,6 +71,8 @@ Concept reuse uses normalized name, printed unit, and parent heading. Same-named
 Wrapped topic spans keep the physical PDF page where the printed phrase starts. When the parser rejoins a split word, an unambiguous prior spelling in the same unit and hierarchy can retain its concept ID so existing progress and historical references survive.
 
 ## 6. Course-aware roadmap model
+
+The [feasibility supplement](course-roadmaps.md) specifies prerequisite layers, activity allocation, course rotation and capacity failures for newly generated plans.
 
 Concept ordering uses `rvce-evidence-priority-v2`; persisted activity sessions use `rvce-activity-roadmap-v3`. Printed unit sequence and accepted prerequisites are hard constraints. A dependency that requires a later unit before an earlier unit produces a reviewable error. Within the currently eligible unit, the bounded score combines reviewed historical evidence (38%), learner mastery gap (30%), downstream concepts unlocked (17%), and concept difficulty (15%). Historical evidence is recency- and marks-weighted and saturates rather than growing without bound.
 

@@ -148,6 +148,7 @@ export function StudyRoadmap() {
     try {
       await updateRoadmapItem(item.id, status, masteryScore)
       setItems((current) => current.map((candidate) => candidate.id === item.id ? { ...candidate, status } : candidate))
+      setMessage(`${item.concept_name} · ${item.scheduled_date} · Session ${status === 'planned' ? 'restored' : status}.`)
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'Unable to update roadmap session')
     }
@@ -170,15 +171,14 @@ export function StudyRoadmap() {
           <label>Target date<input type="date" value={targetDate} min={startDate} onChange={(event) => setTargetDate(event.target.value)} required /></label>
           <label>Daily study minutes<input type="number" min="15" max="1440" value={dailyMinutes} onChange={(event) => setDailyMinutes(Number(event.target.value))} required /></label>
           <label>Reserved revision minutes<input type="number" min="0" max="1440" value={revisionMinutes} onChange={(event) => setRevisionMinutes(Number(event.target.value))} required /></label>
-          <button className="primary" disabled={Boolean(courses.error) || (scopeType === 'course' ? !courseId : !selectedCourseIds.length)}>{busy ? 'Generating…' : 'Generate plan'}</button>
         </fieldset>
+        {scopeType === 'semester' && <fieldset className="course-selector" disabled={restoring || courses.loading || busy}><legend>Included subjects</legend>{scopedCourses.map((course) => <label key={course.id}><input type="checkbox" checked={selectedCourseIds.includes(course.id)} onChange={() => toggleCourse(course.id)} />{course.code} · {course.title}</label>)}</fieldset>}
+        <fieldset className="weekday-selector" disabled={restoring || busy}><legend>Unavailable days</legend>{WEEKDAYS.map((weekday, index) => <label key={weekday}><input type="checkbox" aria-label={weekday} checked={unavailableWeekdays.includes(index)} onChange={() => toggleWeekday(index)} />{weekday.slice(0, 3)}</label>)}</fieldset>
+        <button className="primary" disabled={restoring || courses.loading || busy || Boolean(courses.error) || (scopeType === 'course' ? !courseId : !selectedCourseIds.length)}>{busy ? 'Generating…' : 'Generate plan'}</button>
       </form>
-      {scopeType === 'semester' && <fieldset className="course-selector" disabled={restoring || courses.loading || busy}><legend>Included subjects</legend>{scopedCourses.map((course) => <label key={course.id}><input type="checkbox" checked={selectedCourseIds.includes(course.id)} onChange={() => toggleCourse(course.id)} />{course.code} · {course.title}</label>)}</fieldset>}
-      <fieldset className="weekday-selector" disabled={restoring || busy}><legend>Unavailable days</legend>{WEEKDAYS.map((weekday, index) => <label key={weekday}><input type="checkbox" checked={unavailableWeekdays.includes(index)} onChange={() => toggleWeekday(index)} />{weekday.slice(0, 3)}</label>)}</fieldset>
-      {restoring && <p role="status">Loading your saved roadmap…</p>}
+      <div role="status" className="mapping-status">{restoring ? 'Loading your saved roadmap…' : busy ? 'Generating your plan…' : message}</div>
       {courses.error && <p role="alert" className="form-error">{courses.error}</p>}
       {selectedCourse && scopeType === 'course' && <p className="mapping-status">{courseScopeKey(selectedCourse) ? courseScopeLabel(selectedCourse) : 'Legacy subject without an academic scope'} · {selectedCourse.concept_count} mapped topics</p>}
-      {message && <p role="status" className="mapping-status">{message}</p>}
       {error && <div className="form-error" role="alert">{error} {error.toLowerCase().includes('profile') && scopeType === 'course' && courseId && <Link to={`/syllabus?course_id=${encodeURIComponent(courseId)}`}>Review syllabus profile</Link>}</div>}
     </section>
     <section className="panel">

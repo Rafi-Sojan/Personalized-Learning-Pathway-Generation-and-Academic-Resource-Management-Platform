@@ -5,7 +5,6 @@ from __future__ import annotations
 from collections import deque
 from dataclasses import dataclass, replace
 from datetime import date, timedelta
-import math
 from typing import Mapping, Sequence
 
 
@@ -169,22 +168,34 @@ def included_in_mode(assessment_scope: str, mode: str) -> bool:
 
 
 def _split_minutes(total_minutes: int, mix: Sequence[tuple[str, str, float]]) -> list[tuple[str, str, int]]:
-    """Allocate exact minutes across meaningful activities with a ten-minute minimum block."""
+    """Apportion whole minutes by template weight, fixing only undersized shares at ten."""
     total = max(1, total_minutes)
     active = [item for item in mix if item[2] > 0]
     while len(active) > 1 and len(active) * 10 > total:
-        smallest = min(range(len(active)), key=lambda index: active[index][2])
+        # Keep the opening step, e.g. planning before prototyping a project.
+        smallest = min(range(1, len(active)), key=lambda index: (active[index][2], -index))
         active.pop(smallest)
     if len(active) == 1:
         return [(active[0][0], active[0][1], total)]
-    base = [10 for _ in active]
-    remaining = total - sum(base)
-    weight_total = sum(item[2] for item in active)
-    raw_extras = [remaining * item[2] / weight_total for item in active]
-    extras = [math.floor(value) for value in raw_extras]
-    for index in sorted(range(len(active)), key=lambda item: raw_extras[item] - extras[item], reverse=True)[: remaining - sum(extras)]:
-        extras[index] += 1
-    return [(item[0], item[1], base[index] + extras[index]) for index, item in enumerate(active)]
+
+    # Templates use whole percentages. Integer remainders keep ties in source order.
+    weights = {i: round(weight * 100) for i, (_, _, weight) in enumerate(active)}
+    minutes = [10] * len(active)
+    remaining = total
+    while weights:
+        denominator = sum(weights.values())
+        small = [i for i, weight in weights.items() if remaining * weight < 10 * denominator]
+        if not small:
+            break
+        for i in small:
+            del weights[i]
+            remaining -= 10
+    remainders = {}
+    for i, weight in weights.items():
+        minutes[i], remainders[i] = divmod(remaining * weight, denominator)
+    for i in sorted(weights, key=remainders.__getitem__, reverse=True)[: total - sum(minutes)]:
+        minutes[i] += 1
+    return [(item[0], item[1], minutes[i]) for i, item in enumerate(active)]
 
 
 def build_concept_demands(
@@ -245,6 +256,15 @@ def available_dates(start_date: date, target_date: date, unavailable_weekdays: S
     return [start_date + timedelta(days=offset) for offset in range(count) if (start_date + timedelta(days=offset)).weekday() not in excluded]
 
 
+def _daily_share(active: list[str], used: Mapping[str, int], remaining_day: int) -> int:
+    """Reclaim finished courses' time and distribute spare whole minutes once per active pool."""
+    pool = remaining_day + sum(used[key] for key in active)
+    base, extra = divmod(pool, len(active))
+    allocated_extra = sum(max(0, used[key] - base) for key in active)
+    # On short days rotate ten-minute turns instead of forcing many tiny sessions.
+    return max(10, base + int(allocated_extra < extra))
+
+
 def schedule_activity_demands(
     demands_by_course: Mapping[str, Sequence[ActivityDemand]],
     *,
@@ -255,16 +275,33 @@ def schedule_activity_demands(
     allow_partial: bool = False,
     max_session_minutes: int = 60,
 ) -> list[ScheduledActivity]:
-    """Interleave course queues without violating their internal order or daily capacity."""
+    """Balance active courses by minutes, preserving queue order and reserving revision for last."""
     if daily_minutes <= 0:
         raise ValueError("daily minutes must be positive")
+    if max_session_minutes <= 0:
+        raise ValueError("maximum session minutes must be positive")
+    required = 0
+    for values in demands_by_course.values():
+        revision_started = False
+        for activity in values:
+            if activity.minutes <= 0:
+                raise ValueError("activity minutes must be positive")
+            if activity.activity_type == "final_revision":
+                revision_started = True
+            elif revision_started:
+                raise ValueError("teaching cannot follow final revision in a course")
+            required += activity.minutes
     dates = available_dates(start_date, target_date, unavailable_weekdays)
     if not dates:
         raise ValueError("no study dates remain after weekday exclusions")
-    required = sum(item.minutes for values in demands_by_course.values() for item in values)
     capacity = len(dates) * daily_minutes
     if required > capacity and not allow_partial:
-        raise ValueError("deadline is infeasible for the available daily study time")
+        minimum = (required + len(dates) - 1) // len(dates)
+        raise ValueError(
+            f"deadline is infeasible for the available daily study time "
+            f"({required} required, {capacity} available, {required - capacity} minutes short). "
+            f"The plan needs at least {minimum} minutes per study day across {len(dates)} available days."
+        )
     queues = {
         course_id: deque(_PendingDemand(item, item.minutes) for item in values)
         for course_id, values in sorted(demands_by_course.items())
@@ -275,19 +312,19 @@ def schedule_activity_demands(
     scheduled: list[ScheduledActivity] = []
     for study_date in dates:
         remaining_day = daily_minutes
-        used_courses: set[str] = set()
+        used = dict.fromkeys(rotation, 0)
         while remaining_day > 0 and any(queues[course_id] for course_id in rotation):
-            active = [course_id for course_id in rotation if queues[course_id]]
+            active = [course_id for course_id in rotation[cursor:] + rotation[:cursor] if queues[course_id]]
             # Each queue ends with its reserved revision. Finish teaching across the
             # whole semester before allocating that shared end-of-plan time.
             teaching = [course_id for course_id in active if queues[course_id][0].demand.activity_type != "final_revision"]
             active = teaching or active
-            alternatives = [course_id for course_id in active if course_id not in used_courses]
-            candidates = alternatives or active
-            selected = next((rotation[(cursor + offset) % len(rotation)] for offset in range(len(rotation)) if rotation[(cursor + offset) % len(rotation)] in candidates), candidates[0])
+            # Rotate ties so a small daily budget reaches every course.
+            selected = min(active, key=used.__getitem__)
+            share = _daily_share(active, used, remaining_day)
             cursor = (rotation.index(selected) + 1) % len(rotation)
             pending = queues[selected][0]
-            chunk = min(pending.remaining, remaining_day, max_session_minutes)
+            chunk = min(pending.remaining, remaining_day, max_session_minutes, share - used[selected])
             demand = pending.demand
             scheduled.append(ScheduledActivity(
                 demand_id=demand.demand_id,
@@ -309,7 +346,7 @@ def schedule_activity_demands(
             ))
             pending.remaining -= chunk
             remaining_day -= chunk
-            used_courses.add(selected)
+            used[selected] += chunk
             if pending.remaining == 0:
                 queues[selected].popleft()
         if not any(queues[course_id] for course_id in rotation):

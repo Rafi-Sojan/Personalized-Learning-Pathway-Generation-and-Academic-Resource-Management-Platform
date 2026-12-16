@@ -82,6 +82,15 @@ CREATE TABLE IF NOT EXISTS academic_resources (
   created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
+CREATE TABLE IF NOT EXISTS exam_paper_scopes (
+  resource_id TEXT NOT NULL REFERENCES academic_resources(id) ON DELETE CASCADE,
+  program_code TEXT NOT NULL,
+  scheme_year INTEGER NOT NULL,
+  semester INTEGER NOT NULL,
+  source_page INTEGER NOT NULL,
+  PRIMARY KEY (resource_id, program_code, scheme_year, semester)
+);
+
 CREATE TABLE IF NOT EXISTS syllabus_versions (
   id TEXT PRIMARY KEY,
   course_id TEXT NOT NULL REFERENCES courses(id),

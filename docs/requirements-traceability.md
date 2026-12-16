@@ -1,9 +1,9 @@
 # Requirements Traceability Matrix
 
 **Document ID:** ILR-REQ-001
-**Version:** 3.6
+**Version:** 3.7
 **Status:** Implementation-complete development baseline
-**Last reviewed:** 2026-11-25
+**Last reviewed:** 2026-12-16
 
 This document maps the attached project specification to the current implementation. Statuses are intentionally explicit so the repository does not imply production readiness where a development implementation remains.
 
@@ -42,7 +42,9 @@ An item is marked **Implemented** only when the repository contains the behavior
 | Account data export and deletion | Implemented | Export covers source provenance, historical questions, complete plan history, mappings and audits; foreign-key-safe deletion removes owned rows/files and anonymizes surviving review references |
 | Roadmap revision history | Implemented | Generated plans create revision snapshots and supersede prior active plans |
 | Past-paper PDF parsing | Implemented | Fail-closed page-aware extraction excludes solution-page headings, recognizes RVCE numbering and printed CIE/SEE/part structure, preserves question-start coordinates and assessment across page continuation, ignores repeated same-paper mastheads while retaining distinct CIE boundaries, validates explicit course codes, and supports optional OCR |
-| Subject/topic question frequency | Implemented; academic validation open | Only verified main rows mapped to verified current-syllabus concepts create topic counts; mapped/unmapped main and quiz totals, year counts, repeats, evidence references, and archive filters are reported separately |
+| Subject/topic question frequency | Implemented, academic validation open | Verified mapped main questions contribute once to each applicable unit and topic. Each result reports retained files and missing marks. Quiz items, unmapped questions and repeated wording remain distinct. |
+| Paper provenance filters | Implemented and tested locally | The [archive API](api-specification.md) and browser use one branch, scheme and semester tuple per source attribution. Coverage includes shared papers, invalid pages, other users, removal and account export. |
+| Roadmap feasibility | Implemented and tested locally | The [scheduling supplement](course-roadmaps.md) specifies unit order, time allocation and infeasible dates. Independent learning-quality review remains open. |
 | Historical exam ranking | Implemented | Historical question records, text/PDF import, corpus-aware phrase/acronym/OCR/context matching with conservative abstention, durable candidate evidence, manual correction, review-gated frequency, C++ scorer contract, and benchmark harness |
 | Reproducible learning evaluation | Implemented | JSON harness computes matcher decisions from raw prompts and reports precision, recall/F1, accuracy, coverage, abstention/status accuracy, MRR, roadmap completion, and ranking metrics |
 

@@ -165,6 +165,17 @@ class Resource(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
 
 
+class ExamPaperScope(Base):
+    """An owner-supplied academic attribution supported by a page in a retained paper."""
+
+    __tablename__ = "exam_paper_scopes"
+    resource_id: Mapped[str] = mapped_column(ForeignKey("academic_resources.id", ondelete="CASCADE"), primary_key=True)
+    program_code: Mapped[str] = mapped_column(String(20), primary_key=True)
+    scheme_year: Mapped[int] = mapped_column(Integer, primary_key=True)
+    semester: Mapped[int] = mapped_column(Integer, primary_key=True)
+    source_page: Mapped[int] = mapped_column(Integer)
+
+
 class PrivateObjectCleanup(Base):
     """A private deletion obligation that survives the account and resource rows."""
 

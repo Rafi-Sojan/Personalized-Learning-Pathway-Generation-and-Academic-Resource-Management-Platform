@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react'
 import { BookOpen, BrainCircuit, ChevronRight, CircleUserRound, Compass, FileText, Home, Library, Menu, Route, Settings, ShieldCheck, X } from 'lucide-react'
 import { BrowserRouter, Link, Navigate, Route as AppRoute, Routes, useLocation } from 'react-router-dom'
 import { readStoredUser } from './services/auth'
@@ -27,14 +27,36 @@ function AppShell() {
   const location = useLocation(); const [open, setOpen] = useState(false)
   const menuButton = useRef<HTMLButtonElement>(null)
   const closeButton = useRef<HTMLButtonElement>(null)
-  useEffect(() => {
+  const profileLink = useRef<HTMLAnchorElement>(null)
+  const wasOpen = useRef(false)
+
+  // Wait for React to remove inert before restoring the toggle's focus.
+  useLayoutEffect(() => {
     if (open) closeButton.current?.focus()
+    else if (wasOpen.current) menuButton.current?.focus()
+    wasOpen.current = open
   }, [open])
 
-  /** Close the mobile sidebar and return keyboard focus to its toggle. */
-  function closeNavigation() {
-    setOpen(false)
-    menuButton.current?.focus()
+  useEffect(() => {
+    if (!open) return
+    const mobile = window.matchMedia('(max-width: 850px)')
+    mobile.addEventListener('change', closeNavigation)
+    return () => mobile.removeEventListener('change', closeNavigation)
+  }, [open])
+
+  /** Release the main workspace on dismissal, navigation or a change to desktop layout. */
+  function closeNavigation() { setOpen(false) }
+
+  /** Loop between the first and last drawer controls on short screens as well. */
+  function handleNavigationKey(event: KeyboardEvent<HTMLElement>) {
+    if (!open) return
+    if (event.key === 'Escape') closeNavigation()
+    if (event.key !== 'Tab') return
+    const [start, end] = event.shiftKey ? [closeButton, profileLink] : [profileLink, closeButton]
+    if (event.target === start.current) {
+      event.preventDefault()
+      end.current?.focus()
+    }
   }
 
   const page = (location.pathname.replace('/', '') || 'dashboard') as Page
@@ -42,7 +64,50 @@ function AppShell() {
   const role = user.role
   const initials = (user.name ?? 'Learner').split(/\s+/).filter(Boolean).slice(0, 2).map((part) => part[0]).join('').toUpperCase()
   const visibleNavigation = role === 'admin' ? [...navigation, { id: 'admin' as Page, label: 'Administration', icon: ShieldCheck }] : navigation
-  return <div className="app-shell"><aside id="workspace-navigation" onKeyDown={(event) => { if (open && event.key === 'Escape') closeNavigation() }} className={open ? 'sidebar open' : 'sidebar'}><div className="brand"><div className="brand-mark"><Compass size={20} /></div><span>pathway<span className="brand-dot">.</span></span><button ref={closeButton} aria-label="Close navigation" className="close-menu" type="button" onClick={closeNavigation}><X size={18} /></button></div><div className="workspace-label">MY WORKSPACE</div><nav aria-label="Primary navigation">{visibleNavigation.map(({ id, label, icon: Icon }) => <Link className={page === id ? 'nav-item active' : 'nav-item'} to={`/${id === 'dashboard' ? '' : id}`} onClick={closeNavigation} key={id}><Icon aria-hidden="true" size={18} /><span>{label}</span>{page === id && <ChevronRight aria-hidden="true" size={15} />}</Link>)}</nav><div className="sidebar-bottom"><Link className="profile" onClick={closeNavigation} to="/account"><CircleUserRound aria-hidden="true" size={28} /><span><strong>{user.name ?? 'Account'}</strong><small>Privacy and sign out</small></span></Link></div></aside><div className="content"><header className="topbar"><button ref={menuButton} aria-controls="workspace-navigation" aria-expanded={open} aria-label="Open navigation" className="menu-button" type="button" onClick={() => setOpen(true)}><Menu aria-hidden="true" size={21} /></button><div className="breadcrumb"><span>Workspace</span><ChevronRight aria-hidden="true" size={14} /><strong>{visibleNavigation.find((item) => item.id === page)?.label}</strong></div><div className="top-actions"><Link aria-label="Open account" className="avatar" to="/account">{initials}</Link></div></header><Suspense fallback={<Loading />}><Routes><AppRoute path="/" element={<Dashboard />} /><AppRoute path="/dashboard" element={<Dashboard />} /><AppRoute path="/courses" element={<Courses />} /><AppRoute path="/rvce" element={<RvceCatalog />} /><AppRoute path="/syllabus" element={<SyllabusSources />} /><AppRoute path="/resources" element={<Navigate to={{ pathname: '/syllabus', search: location.search, hash: location.hash }} replace />} /><AppRoute path="/concepts" element={<ConceptMap />} /><AppRoute path="/roadmap" element={<StudyRoadmap />} /><AppRoute path="/quizzes" element={<Navigate to="/" replace />} /><AppRoute path="/progress" element={<Navigate to="/" replace />} /><AppRoute path="/account" element={<Account />} /><AppRoute path="/exams" element={<Exams />} /><AppRoute path="/admin" element={<Admin />} /><AppRoute path="*" element={<Navigate to="/" replace />} /></Routes></Suspense></div></div>
+  const pageLabel = visibleNavigation.find((item) => item.id === page)?.label ?? 'Workspace'
+  useEffect(() => {
+    const original = document.title
+    document.title = `${pageLabel} · ${original}`
+    return () => { document.title = original }
+  }, [pageLabel])
+
+  return <div className="app-shell">
+    <a className="skip-link" href="#workspace-content">Skip to main content</a>
+    {open && <div className="menu-backdrop" aria-hidden="true" onClick={closeNavigation} />}
+    <aside id="workspace-navigation" className={open ? 'sidebar open' : 'sidebar'}
+      role={open ? 'dialog' : undefined} aria-modal={open || undefined}
+      aria-label="Workspace navigation" onKeyDown={handleNavigationKey}>
+      <div className="brand">
+        <div className="brand-mark"><Compass size={20} /></div>
+        <span>pathway<span className="brand-dot">.</span></span>
+        <button ref={closeButton} aria-label="Close navigation" className="close-menu" type="button" onClick={closeNavigation}><X size={18} /></button>
+      </div>
+      <div className="workspace-label">MY WORKSPACE</div>
+      <nav aria-label="Primary navigation">
+        {visibleNavigation.map(({ id, label, icon: Icon }) => <Link key={id}
+          className={page === id ? 'nav-item active' : 'nav-item'} aria-current={page === id ? 'page' : undefined}
+          to={`/${id === 'dashboard' ? '' : id}`} onClick={closeNavigation}>
+          <Icon aria-hidden="true" size={18} /><span>{label}</span>
+          {page === id && <ChevronRight aria-hidden="true" size={15} />}
+        </Link>)}
+      </nav>
+      <div className="sidebar-bottom">
+        <Link ref={profileLink} className="profile" onClick={closeNavigation} to="/account">
+          <CircleUserRound aria-hidden="true" size={28} /><span><strong>{user.name ?? 'Account'}</strong><small>Privacy and sign out</small></span>
+        </Link>
+      </div>
+    </aside>
+    <div className="content" inert={open}>
+      <header className="topbar">
+        <button ref={menuButton} aria-controls="workspace-navigation" aria-expanded={open} aria-label="Open navigation" className="menu-button" type="button" onClick={() => setOpen(true)}><Menu aria-hidden="true" size={21} /></button>
+        <div className="breadcrumb"><span>Workspace</span><ChevronRight aria-hidden="true" size={14} /><strong aria-live="polite" aria-atomic="true">{pageLabel}</strong></div>
+        <div className="top-actions"><Link aria-label="Open account" className="avatar" to="/account">{initials}</Link></div>
+      </header>
+      <div id="workspace-content" tabIndex={-1}>
+        <Suspense fallback={<Loading />}><Routes><AppRoute path="/" element={<Dashboard />} /><AppRoute path="/dashboard" element={<Dashboard />} /><AppRoute path="/courses" element={<Courses />} /><AppRoute path="/rvce" element={<RvceCatalog />} /><AppRoute path="/syllabus" element={<SyllabusSources />} /><AppRoute path="/resources" element={<Navigate to={{ pathname: '/syllabus', search: location.search, hash: location.hash }} replace />} /><AppRoute path="/concepts" element={<ConceptMap />} /><AppRoute path="/roadmap" element={<StudyRoadmap />} /><AppRoute path="/quizzes" element={<Navigate to="/" replace />} /><AppRoute path="/progress" element={<Navigate to="/" replace />} /><AppRoute path="/account" element={<Account />} /><AppRoute path="/exams" element={<Exams />} /><AppRoute path="/admin" element={<Admin />} /><AppRoute path="*" element={<Navigate to="/" replace />} /></Routes></Suspense>
+      </div>
+    </div>
+  </div>
 }
 
 /** Remember the requested workspace until this sign-in completes. */

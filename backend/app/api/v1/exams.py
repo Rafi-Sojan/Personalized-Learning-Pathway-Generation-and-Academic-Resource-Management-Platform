@@ -21,7 +21,7 @@ from starlette.concurrency import run_in_threadpool
 from app.core.config import settings
 from app.core.security import get_current_user, require_roles
 from app.db.session import get_db
-from app.models import Concept, Course, HistoricalExamQuestion, Resource, SyllabusRecord, User
+from app.models import Concept, Course, ExamPaperScope, HistoricalExamQuestion, Resource, SyllabusRecord, User
 from app.schemas.learning import (
     HistoricalExamFilters,
     HistoricalExamImportRequest,
@@ -31,8 +31,10 @@ from app.schemas.learning import (
     HistoricalExamQuestionResponse,
     HistoricalExamRanking,
     HistoricalExamSourceQuestionCreate,
+    PaperScope,
 )
 from app.services.audit import record_event
+from app.services.rvce_catalog import canonical_program
 from app.services.storage import storage
 from ml.concept_mapping.semantic_matcher import ConceptDocument, ConceptMatch, ConceptMatcher, MATCHER_VERSION
 from ml.preprocessing.exam_pdf import (
@@ -425,6 +427,23 @@ def _filtered_question_query(filters: HistoricalExamFilters) -> Select[tuple[His
     if filters.year_from is not None and filters.year_to is not None and filters.year_from > filters.year_to:
         raise HTTPException(status_code=422, detail="The start year must not exceed the end year")
     query = select(HistoricalExamQuestion).where(HistoricalExamQuestion.course_id == filters.course_id)
+    if filters.program_code or filters.scheme_year or filters.semester:
+        # One matching attribution must satisfy all criteria. EXISTS prevents a shared
+        # paper from multiplying question counts when more than one branch matches.
+        scopes = select(ExamPaperScope.resource_id).where(
+            ExamPaperScope.resource_id == HistoricalExamQuestion.source_resource_id,
+        )
+        if filters.program_code:
+            try:
+                program = canonical_program(filters.program_code)
+            except ValueError as error:
+                raise HTTPException(status_code=422, detail=str(error)) from error
+            scopes = scopes.where(ExamPaperScope.program_code == program)
+        if filters.scheme_year:
+            scopes = scopes.where(ExamPaperScope.scheme_year == filters.scheme_year)
+        if filters.semester:
+            scopes = scopes.where(ExamPaperScope.semester == filters.semester)
+        query = query.where(scopes.exists())
     if filters.year_from is not None:
         query = query.where(HistoricalExamQuestion.exam_year >= filters.year_from)
     if filters.year_to is not None:
@@ -494,6 +513,14 @@ def _normalized_wording(prompt: str) -> str:
     return " ".join(unicodedata.normalize("NFC", prompt).split())
 
 
+def _frequency_coverage(rows: list[HistoricalExamQuestion]) -> dict[str, int]:
+    """Distinguish individual questions, retained files and documented mark coverage."""
+    return {
+        "retained_pdf_count": len({row.source_resource_id for row in rows if row.source_resource_id}),
+        "missing_marks_count": sum(row.marks is None for row in rows),
+    }
+
+
 def _repeated_questions(questions: list[HistoricalExamQuestion]) -> list[dict]:
     """Group repeated main-question wording while preserving case and mathematical symbols."""
     grouped: dict[str, list[HistoricalExamQuestion]] = defaultdict(list)
@@ -532,10 +559,18 @@ def historical_frequency(
     mapped_main_questions = [question for question in main_questions if question.concept_id in concepts]
     unmapped_main_count = len(main_questions) - len(mapped_main_questions)
     grouped: dict[str, dict] = {}
+    unit_rows: dict[str, list[HistoricalExamQuestion]] = defaultdict(list)
+    unit_order: dict[str, int] = {}
+    topic_rows: dict[str, list[HistoricalExamQuestion]] = defaultdict(list)
     prompt_counts: Counter[tuple[str, str]] = Counter()
     for question in mapped_main_questions:
         topic_key = question.concept_id or ""
         concept = concepts[topic_key]
+        topic_rows[topic_key].append(question)
+        if concept.unit_label:
+            unit_rows[concept.unit_label].append(question)
+            if concept.unit_sequence is not None:
+                unit_order[concept.unit_label] = min(unit_order.get(concept.unit_label, concept.unit_sequence), concept.unit_sequence)
         record = grouped.setdefault(topic_key, {"topic_key": topic_key, "topic_name": concept.name, "unit_label": concept.unit_label, "question_count": 0, "year_counts": defaultdict(int), "total_marks": 0.0, "supporting_questions": []})
         record["question_count"] += 1
         if question.exam_year is not None:
@@ -548,6 +583,7 @@ def historical_frequency(
         repeats_by_topic[topic_key] += count - 1
     topics = []
     for record in grouped.values():
+        record.update(_frequency_coverage(topic_rows[record["topic_key"]]))
         record["repeat_count"] = repeats_by_topic[record["topic_key"]]
         record["total_marks"] = round(record["total_marks"], 2)
         years = record["year_counts"]
@@ -555,7 +591,16 @@ def historical_frequency(
         record["undated_count"] = record["question_count"] - sum(years.values())
         record["year_counts"] = [{"year": year, "count": count} for year, count in sorted(years.items())]
         topics.append(record)
-    topics.sort(key=lambda item: (-item["question_count"], item["topic_name"].casefold()))
+    topics.sort(key=lambda item: (-item["question_count"], item["topic_name"].casefold(), item["topic_key"]))
+    units = [
+        {
+            "unit_label": label,
+            "question_count": len(rows),
+            "total_marks": round(sum(row.marks or 0.0 for row in rows), 2),
+            **_frequency_coverage(rows),
+        }
+        for label, rows in sorted(unit_rows.items(), key=lambda pair: (unit_order.get(pair[0], 10**9), pair[0]))
+    ]
     # Include evidence identifiers so displayed counts can be traced to reviewed source questions.
     return {
         "course_id": filters.course_id,
@@ -567,6 +612,8 @@ def historical_frequency(
         "year_from": filters.year_from,
         "year_to": filters.year_to,
         "unit_label": filters.unit_label,
+        "units": units,
+        "mapped_without_unit_count": len(mapped_main_questions) - sum(len(rows) for rows in unit_rows.values()),
         "topics": topics,
         "repeated_questions": _repeated_questions(main_questions),
     }
@@ -647,7 +694,7 @@ def _check_source_location(
             raise HTTPException(status_code=409, detail="This printed question on the same scanned page is already verified in another PDF")
 
 
-@router.get("/papers", response_model=list[HistoricalExamPaperResponse])
+@router.get("/papers", response_model=list[HistoricalExamPaperResponse], response_model_exclude_unset=True)
 def list_source_papers(
     course_id: str,
     current_user: User = Depends(get_current_user),
@@ -665,7 +712,56 @@ def list_source_papers(
         .distinct()
         .order_by(HistoricalExamQuestion.exam_year.desc().nulls_last(), Resource.title, Resource.id)
     )
-    return [HistoricalExamPaperResponse(id=resource, title=title, source=source, exam_year=year) for resource, title, source, year in rows]
+    scopes: dict[str, list[PaperScope]] = defaultdict(list)
+    for scope in db.scalars(
+        select(ExamPaperScope).join(Resource).where(Resource.course_id == course_id)
+        .order_by(ExamPaperScope.program_code, ExamPaperScope.scheme_year, ExamPaperScope.semester)
+    ):
+        scopes[scope.resource_id].append(PaperScope.model_validate(scope))
+    papers = []
+    for resource, title, source, year in rows:
+        paper = HistoricalExamPaperResponse(id=resource, title=title, source=source, exam_year=year)
+        if resource in scopes:
+            paper.scopes = scopes[resource]
+        papers.append(paper)
+    return papers
+
+
+@router.post("/papers/{resource_id}/scopes", response_model=PaperScope)
+def save_paper_scope(
+    resource_id: str, payload: PaperScope, current_user: User = Depends(get_current_user), db: Session = Depends(get_db),
+) -> PaperScope:
+    """Attribute a paper to one source-supported cohort without approving its questions."""
+    resource = _source_paper_for_user(db, resource_id, current_user)
+    try:
+        code = canonical_program(payload.program_code, payload.scheme_year, payload.semester)
+    except ValueError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+    _validate_source_page(resource, payload.source_page)
+    _lock_source_paper(db, resource_id)
+    scope = payload.model_copy(update={"program_code": code})
+    db.merge(ExamPaperScope(resource_id=resource_id, **scope.model_dump()))
+    record_event(db, "exam_paper_scope_saved", current_user.id, metadata={"resource_id": resource_id, **scope.model_dump()})
+    db.commit()
+    return scope
+
+
+@router.delete("/papers/{resource_id}/scopes/{program_code}/{scheme_year}/{semester}", status_code=204)
+def remove_paper_scope(
+    resource_id: str, program_code: str, scheme_year: int, semester: int,
+    current_user: User = Depends(get_current_user), db: Session = Depends(get_db),
+) -> None:
+    """Remove one canonical attribution without deleting the source or its evidence."""
+    _source_paper_for_user(db, resource_id, current_user)
+    _lock_source_paper(db, resource_id)
+    scope = db.get(ExamPaperScope, (resource_id, program_code, scheme_year, semester))
+    if scope is None:
+        raise HTTPException(status_code=404, detail="Paper scope not found")
+    db.delete(scope)
+    record_event(db, "exam_paper_scope_removed", current_user.id, metadata={
+        "resource_id": resource_id, "program_code": program_code, "scheme_year": scheme_year, "semester": semester,
+    })
+    db.commit()
 
 
 @router.post("/papers/{resource_id}/questions", response_model=HistoricalExamQuestionResponse, status_code=201)

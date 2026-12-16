@@ -2,7 +2,7 @@
 
 **Document ID:** ILR-DOC-ING-001  
 **Status:** Implemented development workflow  
-**Version:** 2.13
+**Version:** 2.14
 **Reviewed:** 2026-12-07
 
 ## 1. Purpose and scope
@@ -37,7 +37,13 @@ Extracted topics are linked to course concepts and retain source page, unit, hie
 
 The parser suggests a prerequisite only when a syllabus line explicitly states a supported relation (for example, “X requires Y”) and both names match extracted concepts. Every suggestion stores its source wording, page, and confidence, and remains `proposed`. Suggestions do not affect a roadmap until a learner accepts them. Acceptance checks the same-course relationship and rejects any edge that would create a cycle. Existing manually recorded edges are accepted edges.
 
+Split headings and hours are reconstructed within physical pages. A late course code can follow its first unit. Bilingual Kannada and English unit headings, assessment rubrics, course outcomes, and experiment table headers have separate boundary rules. A laboratory reference within a topic remains teaching text. Each topic before the first named subsection retains the page on which it begins.
+
 ## 4. Historical question-paper processing
+
+For a numbered CIE or improvement Test and Quiz Paper, the Part heading reopens extraction after a scheme. A dated copy following a closing footer can contain a worked key. Two populated answer labels require matching paper text after stripping answer lines. A reformatted copy requires at least three filled answers, matching dated course headers and at least three matching numbered prompt beginnings. Subsequent solution pages stay excluded until a new paper begins. Blank answer fields alone cannot establish a key.
+
+In positional tables, displaced grade cells require repeated alignment with the marks and BT or CO columns. A stretched block also needs a grading header and consistent spacing. Number recovery is limited to corroborated gaps or a separated, scored final paragraph at a printed footer. Inferred identities carry both `source_label_inferred` and `source_extraction_partial`. Review them against the PDF before accepting them.
 
 The PDF route starts with plain text. When at least four question labels are detached on a page, it can try a positional extraction within the same character limit. It selects the positional result only when the number of distinct labeled rows increases by at least three and 20 percent, page-level coverage holds, and intact pages retain their classified identities. In CIE layout, the parser requires the aligned M/BT/CO columns at the question start. In SEE layout, one aligned triplet on the question's start page may appear at the label, on a later prompt line, or on a separate column-only line before the next boundary. Competing triplets leave the mark blank. Imported rows remain pending review. The `historical_exam_imported` audit event records the extraction mode. An image-only document is detected from page content, which avoids treating page markers as readable text.
 
@@ -49,7 +55,7 @@ Before persistence, any explicitly printed institutional course code is compared
 
 The parser first assigns page roles. Pages with an early structural heading for schemes, model answers, answer keys, or solutions—and their continuation pages until the next strong question-paper header—are excluded. The detector stops once it encounters a printed Part or question number, so matching words later in valid question prose cannot discard a whole page. Question starts support common RVCE forms such as `1a`, `3.a`, `2(a)`, `1.1`, `2 a`, `100.`, and continued standalone subparts. A standalone subpart is accepted only after a major number in the same printed Part, so numbering cannot leak across Part A and Part B. A question may continue across a page break: its prompt is joined, its source page remains the page on which its number began, and its assessment classification is snapshotted at that same start point. Repeated same-paper CIE/SEE mastheads and same-Part page headers are treated as page decoration rather than question text or a new boundary; the CIE ordinal is normalized so `CIE I` and `CIE 1` remain one paper, while `CIE 1` and `CIE 2` remain separate boundaries. Table columns, CO/BT labels, figure captions, administrative headers, and rubric tails are removed from prompts. The original PDF is retained as a private `historical_exam_pdf` resource. Extracted question rows retain the source resource ID and filename, year, printed part, question number when recognized, subpart when recognized, marks when printed, page number, prompt, concept suggestion, mapping score, versioned matcher metadata, assessment type, question format, and review status. Page/image content remains in the original PDF; each extracted row points to its page so a reviewer can inspect figures and layout in the source.
 
-Question-to-concept associations are suggestions computed only against verified concepts in the current syllabus version. `rvce-hybrid-lexical-v4` combines corpus-aware term rarity, phrase and acronym evidence, OCR-tolerant character similarity, and parent/unit context. It also recognizes multiword method and topic phrases printed within longer syllabus labels. It withholds a suggestion when the best score is below `0.62`, lacks the required margin, or when the prompt contains two distinct exact topic phrases. A generic phrase contained in a specific match, such as `Routing` within `Distance Vector Routing`, can support the more specific result. Each row records the status, version, margin, explanation, and up to five ranked candidates. Imported rows begin `pending_review`. Learners can review the source, assign a verified concept, leave the question unmapped, or reject the extraction. Only verified evidence affects frequency and roadmap scoring. Learner quiz attempts remain in the separate `quiz_attempts` dataset.
+Question-to-concept associations are suggestions computed only against verified concepts in the current syllabus version. `rvce-hybrid-lexical-v5` combines corpus-aware term rarity, phrase and acronym evidence, OCR-tolerant character similarity, and parent/unit context. It also recognizes multiword method and topic phrases printed within longer syllabus labels. It withholds a suggestion when the best score is below `0.62`, lacks the required margin, or when the prompt contains two distinct exact topic phrases. A generic phrase contained in a specific match, such as `Routing` within `Distance Vector Routing`, can support the more specific result. Each row records the status, version, margin, explanation, and up to five ranked candidates. Imported rows begin `pending_review`. Learners can review the source, assign a verified concept, leave the question unmapped, or reject the extraction. Only verified evidence affects frequency and roadmap scoring. Learner quiz attempts remain in the separate `quiz_attempts` dataset.
 
 PDF imports retain one private source object only when at least one new parsed question is committed. If parsing, persistence, or all-question duplicate detection fails after the object write, the database transaction is rolled back and the uncommitted object is deleted.
 
@@ -114,6 +120,8 @@ Migration `0011_ingestion_provenance_review` creates `syllabus_records` and adds
 Migration `0015_exam_source_identity` stores a fingerprint for the original import. Reviewers can correct the prompt, printed labels, page, marks, and quiz/main classification while the source PDF and original duplicate key remain tied to the question. Edits and the new review status apply in one transaction.
 
 Migration `0016_exam_pdf_page_identity` adds the nullable resource fingerprint and a unique per-course index. Existing source and question rows are preserved. The original byte checksum remains independent of the fingerprint.
+
+Migration `0019_exam_paper_scopes` introduces optional page-backed academic attributions on retained PDFs. The [API specification](api-specification.md) defines branch aliases, valid scheme choices and filter behavior. Keep mixed-scope or uncertain PDFs unassigned.
 
 ## 8. Operational verification
 

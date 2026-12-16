@@ -55,17 +55,28 @@ def _field_error(field: str, value: Any, rules: dict[str, Any]) -> str | None:
 
 def validate_rows(rows: object, *, pending_only: bool = False) -> list[str]:
     """Check identity, catalog scope, status, and page-level source provenance for rows."""
+    schema = json.loads((ROOT / "database" / "rvce-course-record.schema.json").read_text(encoding="utf-8"))
+    source_manifest_path = ROOT / "database" / "rvce_source_documents.json"
+    source_manifest = json.loads(source_manifest_path.read_text(encoding="utf-8"))
+    return validate_snapshot(rows, schema, load_rvce_catalog(), source_manifest, pending_only=pending_only)
+
+
+def validate_snapshot(
+    rows: object,
+    schema: dict[str, Any],
+    catalog: dict[str, Any],
+    source_manifest: dict[str, Any],
+    *,
+    pending_only: bool,
+) -> list[str]:
+    """Apply the same preflight to the exact in-memory inputs fingerprinted by the coverage report."""
     if not isinstance(rows, list):
         return ["Course records must be a JSON array"]
-    schema = json.loads((ROOT / "database" / "rvce-course-record.schema.json").read_text(encoding="utf-8"))
     properties = schema["properties"]
     required = set(schema["required"])
-    catalog = load_rvce_catalog()
     programs = {program["code"]: set(program["schemes"]) for program in catalog["program_schemes"]}
     aliases = {alias: program["code"] for program in catalog["program_schemes"] for alias in program.get("aliases", [])}
     common_schemes = set(catalog["common_first_year_schemes"])
-    source_manifest_path = ROOT / "database" / "rvce_source_documents.json"
-    source_manifest = json.loads(source_manifest_path.read_text(encoding="utf-8"))
     sources = {item["relative_path"]: item for item in source_manifest["documents"]}
     errors: list[str] = []
     seen: set[tuple[str, int, int, str]] = set()

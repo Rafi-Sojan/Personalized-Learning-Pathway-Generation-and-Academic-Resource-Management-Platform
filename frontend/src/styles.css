@@ -63,3 +63,71 @@ main { max-width: 1240px; padding: 54px 5.2vw 70px; margin: auto; }.eyebrow { co
 .question-review-actions { display: flex; gap: 8px; flex-wrap: wrap; }
 
 .roadmap-inputs { display: contents; }
+
+/* Keep keyboard focus distinct on both the dark navigation and light forms. */
+:root { --muted: #526172; --accent: #306d61; }
+.section-kicker, .breadcrumb, .roadmap-row time, .roadmap-number { color: var(--muted); }
+.workspace-label, .profile small { color: #aab7c3; }
+.quote-card p { color: #41675e; }
+:focus-visible, .login-card input:focus-visible { outline: 3px solid #1461b8; outline-offset: 3px; }
+.sidebar :focus-visible { outline-color: #99f2d0; }
+#workspace-content:focus-visible { outline-offset: -3px; }
+.skip-link { position: fixed; top: 10px; left: 10px; z-index: 5; padding: 12px; background: white; color: var(--ink); }
+.skip-link:not(:focus) { transform: translateY(-160%); }
+
+/* Let long subject names, file pickers and native selects shrink inside their tracks. */
+.app-shell, .login-card { overflow-wrap: anywhere; }
+.login-shell, .login-card, .form-grid label, .roadmap-controls label, .inline-select {
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+}
+.panel, .course-card, .resource-card, .course-copy, .form-grid, .panel-heading > *,
+.course-selector, .weekday-selector, .roadmap-row > *, .session-completion, .login-card label,
+input, select, textarea { min-width: 0; max-width: 100%; }
+.action-row, .panel-heading, .session-completion { flex-wrap: wrap; }
+.panel-heading { gap: 10px; }
+.roadmap-controls form > fieldset:not(.roadmap-inputs) { width: 100%; margin-top: 4px; }
+.roadmap-controls .form-grid { width: 100%; }
+.roadmap-controls .weekday-selector label, .roadmap-controls .course-selector label { display: flex; }
+.weekday-selector input, .course-selector input { flex: none; width: 20px; height: 20px; }
+.roadmap-session.completed, .roadmap-session.skipped { opacity: 1; }
+.concept-outline { padding-left: 1.5rem; }
+.concept-outline li { padding: 12px 0; border-bottom: 1px solid var(--line); }
+.concept-outline p { margin: 4px 0; color: var(--muted); font-size: 14px; }
+
+@media (max-width: 850px) {
+  .skip-link { display: none; }
+  .menu-backdrop { position: fixed; inset: 0; z-index: 3; background: #111c2c80; }
+  body:has(.sidebar.open) { overflow: hidden; }
+  .sidebar { top: 0; bottom: 0; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scroll-padding: 8px; }
+  .brand, .sidebar-bottom, .sidebar nav { flex-shrink: 0; }
+  .menu-button, .close-menu, .avatar, .quote-card a { display: grid; place-items: center; width: 44px; height: 44px; flex: none; }
+  .nav-item, .primary, .secondary, .course-actions a, .weekday-selector label, .course-selector label,
+  .panel-heading a { min-height: 44px; }
+  .course-actions a, .panel-heading a { display: inline-flex; align-items: center; }
+  .course-actions { gap: 4px 14px; }
+  .form-grid :is(input, select, textarea), .login-card input, .inline-select select, #confirm-email,
+  .roadmap-controls :is(input:not([type=checkbox]), select), .profile-unit-list :is(input, select),
+  .session-completion input { min-height: 44px; font-size: 16px; }
+  .resource-card .form-grid { grid-template-columns: minmax(0, 1fr); }
+}
+
+@media (max-width: 560px) {
+  .form-grid, .course-selector, .profile-unit-list > div { grid-template-columns: minmax(0, 1fr); }
+  .panel-heading, .roadmap-controls form { flex-direction: column; align-items: stretch; }
+  .panel-heading a { margin-top: 0; }
+  .roadmap-inputs :is(input, select), .inline-select, #confirm-email { width: 100%; }
+  .primary, .secondary { justify-content: center; }
+  .login-shell { padding: 16px; }
+  .login-card, .panel, .course-card, .resource-card { padding: 16px; }
+  .login-card h1 { font-size: 32px; }
+  .breadcrumb > :is(span, svg) { display: none; }
+  .session-badges span, .course-meta, .mapping-status, .roadmap-row p, .roadmap-session small,
+  .session-completion label, .optional-label, .stat-card small, .course-copy small { font-size: 13px; }
+  .roadmap-row { grid-template-columns: 34px minmax(0, 1fr); gap: 8px; }
+  .concept-flow .react-flow__minimap { display: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sidebar { transition: none; }
+}

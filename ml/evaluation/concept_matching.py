@@ -40,6 +40,7 @@ def evaluate_concept_matching(cases: Iterable[Mapping[str, object]]) -> dict[str
     ``expected`` accepts one concept ID, a list of acceptable IDs, or ``null``
     when the correct behavior is to abstain. Optional ``expected_status`` checks
     whether the matcher explained the decision using the intended status.
+    Recall at five credits a retrieved ID even when the decision abstains.
     """
     total = 0
     expected_mapped = 0
@@ -51,6 +52,7 @@ def evaluate_concept_matching(cases: Iterable[Mapping[str, object]]) -> dict[str
     statuses_checked = 0
     statuses_correct = 0
     reciprocal_rank_sum = 0.0
+    shortlist_hits = 0
 
     for case in cases:
         prompt = case.get("prompt")
@@ -67,6 +69,7 @@ def evaluate_concept_matching(cases: Iterable[Mapping[str, object]]) -> dict[str
             for rank, candidate in enumerate(decision.candidates, start=1):
                 if candidate.concept_id in expected:
                     reciprocal_rank_sum += 1 / rank
+                    shortlist_hits += int(rank <= 5)
                     break
         else:
             expected_abstentions += 1
@@ -94,5 +97,6 @@ def evaluate_concept_matching(cases: Iterable[Mapping[str, object]]) -> dict[str
         "matcher_abstention_accuracy": correct_abstentions / expected_abstentions if expected_abstentions else 0.0,
         "matcher_status_accuracy": statuses_correct / statuses_checked if statuses_checked else 0.0,
         "matcher_mrr": reciprocal_rank_sum / expected_mapped if expected_mapped else 0.0,
+        "matcher_recall_at_5": shortlist_hits / expected_mapped if expected_mapped else 0.0,
         "matcher_cases": float(total),
     }

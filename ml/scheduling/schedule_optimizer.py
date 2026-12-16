@@ -1,9 +1,20 @@
 def fit_to_daily_budget(items: list[dict], daily_minutes: int = 60) -> list[dict]:
-    """Group ordered study items into day offsets without exceeding the daily budget."""
-    result, used, day = [], 0, 0
+    """Pack ordered work into day offsets, splitting oversized items without losing minutes."""
+    if daily_minutes <= 0:
+        raise ValueError("daily minutes must be positive")
+    result: list[dict] = []
+    used = day = 0
     for item in items:
-        if used + item["minutes"] > daily_minutes:
+        remaining = item["minutes"]
+        if remaining <= 0:
+            raise ValueError("activity minutes must be positive")
+        if remaining <= daily_minutes and used + remaining > daily_minutes:
             day, used = day + 1, 0
-        result.append({**item, "day_offset": day})
-        used += item["minutes"]
+        while remaining:
+            if used == daily_minutes:
+                day, used = day + 1, 0
+            chunk = min(remaining, daily_minutes - used)
+            result.append({**item, "minutes": chunk, "day_offset": day})
+            used += chunk
+            remaining -= chunk
     return result

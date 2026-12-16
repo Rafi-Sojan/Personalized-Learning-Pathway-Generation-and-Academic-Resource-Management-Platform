@@ -6,6 +6,8 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 import math
 
+from .dependency_graph import topological_order
+
 
 ROADMAP_ALGORITHM_VERSION = "rvce-evidence-priority-v2"
 
@@ -60,35 +62,38 @@ def _evidence_score(evidence: Sequence[QuestionEvidence], current_year: int) -> 
     return 1 - math.exp(-weighted / 3.0)
 
 
-def _descendant_counts(concept_ids: set[str], prerequisites: Mapping[str, Sequence[str]]) -> dict[str, int]:
-    """Count downstream concepts unlocked by each prerequisite node."""
-    dependents: dict[str, set[str]] = {concept_id: set() for concept_id in concept_ids}
-    for child, parents in prerequisites.items():
-        if child not in concept_ids:
-            continue
-        for parent in parents:
-            if parent in concept_ids and parent != child:
-                dependents[parent].add(child)
+def _dependency_layers(
+    concepts: Mapping[str, ConceptPriorityInput], parents: dict[str, list[str]],
+) -> tuple[dict[str, int], dict[str, tuple[int, int]]]:
+    """Count distinct descendants and assign each concept its earliest required unit and layer."""
+    try:
+        order = topological_order(parents)
+    except ValueError as exc:
+        # Keep the API error bounded even when a cycle blocks an entire course.
+        raise ValueError("dependency graph contains a cycle") from exc
 
-    memo: dict[str, set[str]] = {}
-    visiting: set[str] = set()
+    last = max((item.unit_sequence or 0 for item in concepts.values()), default=0) + 1
+    units = {node: item.unit_sequence if item.unit_sequence is not None else last for node, item in concepts.items()}
+    descendants = dict.fromkeys(order, 0)
+    # One bit per concept counts shared descendants once, even across diamond paths.
+    for index in reversed(range(len(order))):
+        child = order[index]
+        for parent in parents[child]:
+            descendants[parent] |= descendants[child] | (1 << index)
+            if units[parent] > units[child]:
+                if concepts[parent].unit_sequence is not None:
+                    raise ValueError("dependency graph conflicts with syllabus unit order")
+                # An unnumbered prerequisite belongs with its earliest dependent.
+                units[parent] = units[child]
 
-    def descendants(node: str) -> set[str]:
-        """Collect reachable dependents and reject cycles before prioritization."""
-        if node in visiting:
-            raise ValueError("dependency graph contains a cycle")
-        if node in memo:
-            return memo[node]
-        visiting.add(node)
-        values: set[str] = set()
-        for child in dependents[node]:
-            values.add(child)
-            values.update(descendants(child))
-        visiting.remove(node)
-        memo[node] = values
-        return values
-
-    return {concept_id: len(descendants(concept_id)) for concept_id in concept_ids}
+    layers: dict[str, tuple[int, int]] = {}
+    for node in order:
+        depth = max(
+            (layers[parent][1] + 1 for parent in parents[node] if units[parent] == units[node]),
+            default=0,
+        )
+        layers[node] = units[node], depth
+    return {node: bits.bit_count() for node, bits in descendants.items()}, layers
 
 
 def prioritize_with_dependencies(
@@ -105,12 +110,11 @@ def prioritize_with_dependencies(
     and difficulty (15%).
     """
     by_id = {concept.concept_id: concept for concept in concepts}
-    concept_ids = set(by_id)
     filtered_prerequisites = {
-        concept_id: tuple(parent for parent in prerequisites.get(concept_id, ()) if parent in concept_ids)
-        for concept_id in concept_ids
+        concept_id: [parent for parent in prerequisites.get(concept_id, ()) if parent in by_id]
+        for concept_id in by_id
     }
-    unlock_counts = _descendant_counts(concept_ids, filtered_prerequisites)
+    unlock_counts, layers = _dependency_layers(by_id, filtered_prerequisites)
     max_unlock = max(unlock_counts.values(), default=0)
     features: dict[str, PriorityDecision] = {}
     for concept_id, concept in by_id.items():
@@ -141,47 +145,15 @@ def prioritize_with_dependencies(
             ),
         )
 
-    remaining = set(concept_ids)
-    ordered: list[PriorityDecision] = []
-    while remaining:
-        dependency_eligible = [
-            concept_id
-            for concept_id in remaining
-            if not (set(filtered_prerequisites[concept_id]) & remaining)
-        ]
-        if not dependency_eligible:
-            raise ValueError("dependency graph contains a cycle")
-        
-        sequenced: list[int] = []
-        for concept_id in remaining:
-            unit_sequence = by_id[concept_id].unit_sequence
-            if unit_sequence is not None:
-                sequenced.append(unit_sequence)
-                
-        if sequenced:
-            first_unit = min(sequenced)
-            eligible = [concept_id for concept_id in dependency_eligible if by_id[concept_id].unit_sequence == first_unit]
-            if not eligible:
-                # A legacy unsequenced prerequisite may legitimately unlock the
-                # first source unit; otherwise the reviewed dependency conflicts
-                # with the syllabus's hard teaching order.
-                eligible = [concept_id for concept_id in dependency_eligible if by_id[concept_id].unit_sequence is None]
-            if not eligible:
-                raise ValueError("dependency graph conflicts with syllabus unit order")
-        else:
-            eligible = dependency_eligible
-        eligible.sort(
-            key=lambda concept_id: (
-                -features[concept_id].score,
-                by_id[concept_id].source_page or 0,
-                (by_id[concept_id].unit_label or "").casefold(),
-                by_id[concept_id].name.casefold(),
-                concept_id,
-            )
-        )
-        ordered.extend(features[concept_id] for concept_id in eligible)
-        remaining.difference_update(eligible)
-    return ordered
+    ordered = sorted(by_id, key=lambda node: (
+        layers[node],
+        -features[node].score,
+        by_id[node].source_page or 0,
+        (by_id[node].unit_label or "").casefold(),
+        by_id[node].name.casefold(),
+        node,
+    ))
+    return [features[node] for node in ordered]
 
 
 def prioritize(concepts: list[dict]) -> list[dict]:

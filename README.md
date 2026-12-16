@@ -156,7 +156,11 @@ python scripts/verify_release.py
 python scripts/load_test.py --url http://localhost:8000/health/ready --requests 100 --workers 10
 ```
 
-The local CPython 3.12 verification includes the backend and ML suite, lint and type checks, and SQLite migration checks through `0016_exam_pdf_page_identity`. Install dependencies and run `alembic -c backend/alembic.ini upgrade head` before starting the updated API on an existing database. See `docs/testing.md` for verification scope and `docs/remaining-targets.md` for outstanding service and academic checks.
+The local CPython 3.12 verification includes the backend and ML suite, lint and type checks, and SQLite migration checks through `0019_exam_paper_scopes`. Install dependencies and run `alembic -c backend/alembic.ini upgrade head` before starting the updated API on an existing database. See `docs/testing.md` for verification scope and `docs/remaining-targets.md` for outstanding service and academic checks.
+
+On **Question frequency**, open **Set paper branch, scheme and semester** after importing a PDF. Inspect the original and record only details that apply to the whole file. Add each supported branch individually. Unassigned files remain visible until a paper scope filter is applied. The unit totals show verified mapped main questions, documented marks and missing marks. See [archive filters](docs/api-specification.md) and [evaluation results](docs/evaluation.md#611-ma211tc-source-comparison-on-2026-12-16).
+
+Run `python scripts/review_rvce_catalog.py --summary` to inspect catalog coverage and outstanding evidence. The [academic review protocol](docs/academic-review-protocol.md) explains how to prepare the full review worksheets.
 
 RVCE course extraction reads the source PDFs in place, verifies their SHA-256 fingerprints, and writes pending-review candidates plus conflicts under `database/`. Set `RVCE_SYLLABUS_DIR` to the supplied syllabus directory and run `make extract-rvce` to regenerate and validate the files. After the backend is running and an administrator is logged in, submit candidates with `python scripts/import_rvce_candidates.py --token <admin-token>`. Imported candidates stay hidden from learners until an administrator approves them. First-year candidates are labeled `BE-UNMAPPED` and remain unavailable for branch enrollment until reviewed.
 
@@ -178,6 +182,8 @@ The API is mounted under `/api/v1`:
 | `POST` | `/auth/logout` | Revoke the authenticated user's existing tokens |
 | `GET` | `/courses` | List owned subject workspaces with academic scope, origin, and syllabus status |
 | `POST` | `/courses` | Create a personal subject workspace under a validated branch, scheme, and semester |
+| `POST` | `/exams/papers/{resource_id}/scopes` | Record a branch, scheme and semester with a PDF page for a retained paper |
+| `DELETE` | `/exams/papers/{resource_id}/scopes/{program_code}/{scheme_year}/{semester}` | Remove one attribution without deleting any questions |
 | `GET` | `/concepts?course_id={id}&syllabus_only=true` | List syllabus-derived concepts with unit/page provenance |
 | `POST` | `/syllabus/analyze` | Extract topics from syllabus text |
 | `GET` | `/syllabus/sources?course_id={id}` | List stored course syllabus PDF copies |

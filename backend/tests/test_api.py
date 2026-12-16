@@ -120,7 +120,7 @@ def test_exam_import_persists_explainable_matcher_evidence() -> None:
     question = response.json()[0]
     assert question["concept_id"] == "functions"
     assert question["review_status"] == "pending_review"
-    assert question["mapping_metadata"]["model_version"] == "rvce-hybrid-lexical-v4"
+    assert question["mapping_metadata"]["model_version"] == "rvce-hybrid-lexical-v5"
     assert question["mapping_metadata"]["status"] == "matched"
     assert question["mapping_metadata"]["candidates"][0]["concept_id"] == "functions"
 

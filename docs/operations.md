@@ -1,13 +1,27 @@
 # Operations and Runbook
 
 **Document ID:** ILR-OPS-001
-**Version:** 3.5
+**Version:** 3.6
 **Status:** Implementation-complete development baseline
-**Last reviewed:** 2026-12-11
+**Last reviewed:** 2026-12-16
 
 ## 1. Operational responsibility
 
 The operator is responsible for configuration, secret provisioning, migrations, health verification, log review, backup verification, and incident escalation. This runbook supports development and controlled staging; it is not a substitute for a production service-level agreement.
+
+## Local staging with Podman
+
+Run [the isolated staging launcher](../deployment/local-staging.sh) from the repository root in a Linux or WSL session with rootless Podman, slirp4netns, OpenSSL and curl. Prepare the pinned PostgreSQL and Redis images from `docker-compose.yaml`, the local pause image and both application images first. The command below uses the default frontend API origin.
+
+```bash
+podman build -f backend/Dockerfile.ocr -t localhost/ilr-staging-api .
+podman build -f frontend/Dockerfile -t localhost/ilr-staging-ui frontend
+STAGING_BACKEND_IMAGE=localhost/ilr-staging-api \
+STAGING_FRONTEND_IMAGE=localhost/ilr-staging-ui \
+bash deployment/local-staging.sh
+```
+
+The launcher requires free loopback ports 5173 and 8000 and refuses to replace an existing pod or file volume. It uses a separate PostgreSQL database, Redis instance and upload volume. Credentials are generated for this pod. Only the web client and API are published on loopback. The OCR image serves both API and worker. No existing learner data or catalog approvals are imported. Visit [the staging application](http://localhost:5173) and create a disposable learner account. Inspect `podman pod ps` and `podman ps --pod` if readiness fails. Use `podman pod stop ilr-local-staging` to stop the deployment while retaining its data. These local HTTP settings are unsuitable for public access.
 
 ## Local no-service development
 
@@ -91,7 +105,7 @@ Development startup creates missing tables automatically. No account or course i
 alembic -c backend/alembic.ini upgrade head
 ```
 
-The current application requires `0018_private_object_cleanup`. Finish pending private-object deletion work before downgrading through this revision. Back up an existing database before upgrading and record the prior and resulting Alembic revisions. If undated questions have been stored, keep `0017` or restore the pre-upgrade backup for rollback. The migration refuses to restore a required year while any rows are undated. The `0016` downgrade drops PDF page fingerprints, and the `0015` downgrade drops original question fingerprints. For upgrades that cross `0014`, verify that legacy plans received a start date and each plan item received its concept's course ID. The `0014` downgrade represents a semester plan by its first ordered course.
+The current application requires `0019_exam_paper_scopes`. Before downgrading through `0019`, export or back up the new attributions. Drain private-object deletion work before downgrading through `0018`. Back up an existing database before upgrading and record the prior and resulting Alembic revisions. If undated questions have been stored, keep `0017` or restore the pre-upgrade backup for rollback. The migration refuses to restore a required year while any rows are undated. The `0016` downgrade drops PDF page fingerprints, and the `0015` downgrade drops original question fingerprints. For upgrades that cross `0014`, verify that legacy plans received a start date and each plan item received its concept's course ID. The `0014` downgrade represents a semester plan by its first ordered course.
 
 PostgreSQL remains authoritative. Redis may be flushed or unavailable without destroying progress, quiz, or roadmap records.
 

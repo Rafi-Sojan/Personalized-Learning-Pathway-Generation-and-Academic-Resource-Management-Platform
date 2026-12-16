@@ -82,6 +82,16 @@ class HistoricalExamQuestionCorrections(BaseModel):
         return value
 
 
+class PaperScope(BaseModel):
+    """Record one branch, scheme and semester explicitly supported by the source PDF."""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True, from_attributes=True)
+    program_code: str = Field(min_length=2, max_length=20)
+    scheme_year: int = Field(strict=True, ge=2016, le=2100)
+    semester: int = Field(strict=True, ge=1, le=8)
+    source_page: int = Field(strict=True, ge=1)
+
+
 class HistoricalExamPaperResponse(BaseModel):
     """Identify a retained exam paper using its import metadata."""
 
@@ -89,6 +99,7 @@ class HistoricalExamPaperResponse(BaseModel):
     title: str
     source: str
     exam_year: int | None
+    scopes: list[PaperScope] = Field(default_factory=list)
 
 
 class HistoricalExamSourceQuestionCreate(BaseModel):
@@ -134,6 +145,9 @@ class HistoricalExamFilters(BaseModel):
     """Apply one validated filter contract to the archive and its analytics."""
 
     course_id: str
+    program_code: str | None = Field(default=None, min_length=2, max_length=20)
+    scheme_year: int | None = Field(default=None, ge=2016, le=2100)
+    semester: int | None = Field(default=None, ge=1, le=8)
     year_from: int | None = Field(default=None, ge=1900, le=2100)
     year_to: int | None = Field(default=None, ge=1900, le=2100)
     search: str | None = Field(default=None, max_length=200)

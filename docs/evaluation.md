@@ -1,9 +1,9 @@
 # Evaluation and Acceptance Plan
 
 **Document ID:** ILR-EVAL-001
-**Version:** 2.19
+**Version:** 2.20
 **Status:** Implementation-complete development baseline
-**Last reviewed:** 2026-12-11
+**Last reviewed:** 2026-12-16
 
 ## 1. Learning quality
 
@@ -238,6 +238,38 @@ The December 11 replay used the same 561 checksum-verified originals and 4,911 p
 The six cleared locations came from the earlier review queue. No new repeated location appeared. Combined packets contain both questions and answer schemes. Some rows were removed when recognizable scheme and scrutiny-page layouts were excluded. The change in total candidates is not a measurement of recall. Independent reviewers still need to resolve the open locations and evaluate missed questions, interpreted units, and topic associations.
 
 On the annotated MA211TC packet, the selected extraction retained 63 of 66 printed identities. Exact marks rose from 32 to 34, with zero wrong marks, 29 blank marks on matched rows, and three missing rows. The 64-row 21CS45 control retained the same prompts and marks. A separate check across 16 syllabus selections from six PDFs preserved the physical page of every emitted topic. It recovered five units for MA231TB on page 10 and kept BT242TC and CD343AI on their respective pages.
+
+### 6.11 MA211TC source comparison on 2026-12-16
+
+The local evaluation paired the same checksum-bound paper and 2025 first-year syllabus using `scripts/evaluate_exam_layout.py`, the existing topic annotations and a new private mark-review export. The selected layout yielded 66 rows for 66 annotated identities. The earlier December 11 result was 63 matches and 34 exact marks.
+
+| Measure | Observed result |
+|---|---|
+| Question identity | 66 matched, zero omitted, zero duplicate identities |
+| Marks | 47 exact, zero incorrect, 19 blank |
+| Mapping with `rvce-hybrid-lexical-v5` | 26 correct out of 38 expected assignments, zero incorrect assignments, 12 missed |
+| Deliberate abstention | 1 of 1 correct |
+| Retrieval | Expected topic in the first five for 30 of 38 assignments |
+
+This is a development sample. It includes inferred labels that still require visual checks. Matching a location does not establish prompt fidelity. The score covers the parser and matcher together. It cannot isolate the benefit of either change or establish expected performance on unseen courses. Leave inferred rows pending, verify the 19 missing marks against the source and review the 12 missed assignments. Hold out entire independently annotated papers before calibrating or changing acceptance thresholds.
+
+### 6.12 Corpus replay on 2026-12-16
+
+The offline run checked the same 561 SHA-256 identities and 4,911 physical pages as the December 11 run. All files opened. OCR returned text for 630 pages in the 200 files selected for OCR. Only candidate output and provenance were compared. This evaluation cannot determine how many genuine questions were missed in unannotated papers.
+
+| Measure | December 11 | December 16 |
+|---|---:|---:|
+| Question PDFs with extracted candidates | 521 of 530 | 521 of 530 |
+| Candidate rows | 9,181 | 9,202 |
+| Candidates with a mark | 5,757 | 5,795 |
+| Repeated printed locations | 168 | 167 |
+| PDFs with a repeated location | 109 | 108 |
+| Syllabus sections with an identified unit | 853 | 853 of 984 |
+| Invalid question pages or topics without a page | 0 | 0 |
+
+An intermediate replay admitted solution steps as questions on page 19 of the CS344AI packet. The final parser excluded the reformatted key beginning on page 12 and resumed at the improvement paper on page 23. Comparing the final location sets against December 11 identifies one resolved location and no new locations. The private review queue records the checksum, physical page, Part, question, subpart, assessment and occurrence counts. Distinct prompts at a repeated location require inspection before acceptance.
+
+The two photographed tables in AISE CIE-2 and POME improvement CIE still fail the reliability check. Use source-linked manual entry. Some zero-candidate files contain grading schemes. Review the nine empty files and 131 sections without a numbered unit individually before classifying them as extraction errors. No candidate was published or promoted to verified status by the replay.
 
 ## 7. Course-aware roadmap acceptance
 

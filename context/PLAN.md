@@ -1,8 +1,8 @@
 # Project Plan and Outstanding Targets
 
 **Document type:** Cross-model project plan  
-**Version:** 2.7
-**Plan snapshot:** 2026-12-06
+**Version:** 2.8
+**Plan snapshot:** 2026-12-16
 **Status:** Handoff after the local verification pass. The previous execution goal was cleared. Candidate verification and external acceptance remain open.
 **Status authority:** [`docs/remaining-targets.md`](../docs/remaining-targets.md)
 
@@ -20,10 +20,10 @@ The question archive follows the MA211TC pilot sequence recorded in the [checkli
 
 | Phase | Repository-controlled outcome | Current evidence or boundary |
 |---|---|---|
-| 1 — Verification environment | Reproducible test, lint, type, migration, dependency, frontend, and native gates. | The latest local runs passed 166 Python tests, Ruff, mypy, release verification, the frontend build, and 17 Chromium scenarios. Two service-dependent cases ran separately with WSL Podman. SQLite and PostgreSQL migration checks reached `0015_exam_source_identity`. Native CTest passed in an earlier run. The refreshed Python and npm audits reported zero advisories. |
-| 2 — Academic parsing quality | Syllabus, unit, Part A/B, question, mapping, and frequency behavior has traceable regression and acceptance evidence. | MA211TC automatic import matched 62 of 66 printed identities and 28 of 66 marks. The paired topic check improved from 4 to 11 correct assignments out of 38, with zero wrong suggestions in the v4 sample, 23 missed suggestions on emitted rows, and four missing question rows. Prompt and marks fidelity, topic coverage, and independent academic agreement remain open. [Evaluation record](../docs/evaluation.md#6-supplied-layout-conformance-checks) |
+| 1 — Verification environment | Check code, migrations, client, worker and images. | 386 tests passed with two gated cases confirmed separately. Chromium passed all 43 scenarios. See [testing](../docs/testing.md#248-cross-module-verification-on-2026-12-16). |
+| 2 — Academic quality | Repeat extraction and matching against annotated material. | MA211TC yielded 66 identities, 47 exact marks and 26 correct mappings. Review the omissions and evaluate unseen material. [December evaluation](../docs/evaluation.md#611-ma211tc-source-comparison-on-2026-12-16) |
 | 3 — Academic review workflow | Source-linked catalog, syllabus, question, and roadmap decisions can be reviewed without inventing academic authority. | Candidate/conflict and authenticated course-evidence packets support row-level review. Reviewers can correct or transcribe source-linked questions and verify each row before it affects evidence. Authorized reviewers must complete the packets and record decisions. |
-| 4 — Staging and release operations | Deployment, worker/OCR, monitoring, load, DAST, scan, access-control, and restore evidence can be collected. | The isolated Compose runtime passed worker, learner, source-access, metrics, Redis fallback and recovery, and readiness checks. Real Tesseract and PostgreSQL restore passed separately. Prometheus rules passed synthetic evaluation. All three rebuilt images passed the gate for HIGH or CRITICAL findings with available fixes. A critical OCR `libxml2` finding remains open. Candidate runtime and CI evidence, representative staging, and security disposition remain required. [Security audit](../docs/security-audit.md#2026-12-06-local-verification) |
+| 4 — Staging and release operations | Exercise migrations, database, worker, access, OCR, metrics, load and restore. | [Isolated staging](../docs/staging-release-evidence.md#6-local-rehearsal-on-2026-12-16) passed. Hosted checks, independent assessment, privacy and owner sign-off remain separate. |
 | 5 — Learner workflow refinement | Validated findings are reflected in the accessible learner experience without introducing deferred AI-resource behavior. | Existing flow is browser-regression covered, including stale-subject protection, archive/frequency filter alignment, and malformed cached-user resilience; human accessibility and product acceptance remain open. |
 
 ## 2. Recommended work sequence
@@ -49,12 +49,14 @@ Keep uncertain records pending review. Do not infer a conflict resolution or bra
 
 ### Phase C — Validate learning and question-paper quality
 
+The December 16 handoff includes a [catalog coverage report](../docs/academic-review-protocol.md), [source comparison](../docs/evaluation.md#611-ma211tc-source-comparison-on-2026-12-16), [feasibility tests](../docs/course-roadmaps.md) and [browser checks](../docs/accessibility-and-performance.md). Hosted CI was excluded from this local pass.
+
 | ID | Target | Dependency | Closure evidence |
 |---|---|---|---|
 | APP-01 | Evaluate syllabus extraction and concept mapping on representative RVCE syllabi. | Approved scope and source set | Human-annotated expected topics, extraction precision/recall, unit/page provenance review, and correction decisions. |
 | APP-02 | Evaluate question parsing and topic-frequency attribution on authorized RVCE past papers. | Authorized paper corpus; APP-01 topics where needed | Part A/Part B and OCR review, row-level parsing review, topic-mapping agreement, and year-frequency baseline. |
 | EVAL-01 | Establish a licensed or otherwise authorized, de-identified historical-question benchmark. | Data-owner approval | Corpus authorization, version and de-identification record, benchmark report, metric thresholds, and reviewer decision. |
-| APP-03 | Add archive filters for program/branch, scheme, and semester when paper provenance is available. | Paper-scope metadata decision and source provenance | Versioned schema, migration, populated test records, and accepted filters over the approved RVCE catalog. |
+| APP-03 | Filter retained papers by program, scheme and semester. | Implemented with migration `0019` and owner-supplied page evidence. | Local API and browser regressions pass. Validate the tags on approved pilot papers. |
 | APP-04 | Validate extracted course workload and generated course/semester roadmaps across representative RVCE course types. | Approved syllabus scope and academic/learning-quality reviewers | Human profile annotations, schedule/workload comparisons, feasibility and usefulness thresholds, correction decisions, and reviewer acceptance. |
 
 The current product rule is Part A = quiz and Part B = main questions when the source or uploader establishes those sections. Frequency claims must remain traceable to reviewed records mapped to verified concepts in the current syllabus version. The nine computed matcher cases and supplied-layout checks are regression anchors, including abstention for a distinct-exact multi-topic comparison, but they do not close APP-01, APP-02, or EVAL-01 without authorization, row-level academic annotations, agreement metrics, calibration review, and accepted thresholds.
@@ -94,7 +96,7 @@ External scope and source authorization should be settled before academic conclu
 ## 4. Resume points
 
 1. **Release candidate.** When release work resumes, inspect the working tree, identify the intended candidate revision, and run the hosted Backend and ML checks, Security and container scans, and Release gates workflows for that revision. Attach the test, migration, build, audit, runtime, learning-quality, and restore evidence. [Deployment and release specification](../docs/deployment-and-release.md)
-2. **Rebuilt images and staging.** Smoke-test the exact scanned images, including the OCR variant. Record image IDs, SBOMs, and disposition of the remaining advisories. Back up the intended staging database and apply Alembic through `0018_private_object_cleanup` before starting the updated API. A database with undated questions requires `0017` or the pre-upgrade backup. A rollback across `0016` drops paper fingerprints, a rollback across `0015` drops question fingerprints, and a rollback across `0014` changes semester-plan scope. Record the staging revision, service, access-control, load, restore, and alert evidence. [Staging evidence record](../docs/staging-release-evidence.md)
+2. **Rebuilt images and staging.** Smoke-test the exact scanned images, including the OCR variant. Record image IDs, SBOMs, and disposition of the remaining advisories. Back up the intended staging database and apply Alembic through `0019_exam_paper_scopes` before starting the updated API. A database with undated questions requires `0017` or the pre-upgrade backup. A rollback across `0016` drops paper fingerprints, a rollback across `0015` drops question fingerprints, and a rollback across `0014` changes semester-plan scope. Record the staging revision, service, access-control, load, restore, and alert evidence. [Staging evidence record](../docs/staging-release-evidence.md)
 3. **Academic scope and publication.** Obtain the RVCE-01 scope decision and DATA-01 source authorization and completeness records. Use fresh output directories for the existing review-packet exporters. Retain the decisions for all 207 catalog candidates, the two quarantined conflicts, and the branch mappings before publication. [Academic review protocol](../docs/academic-review-protocol.md)
 4. **Parsing and mapping quality.** Use an authorized, de-identified corpus and independently annotated syllabus topics. Check omitted questions, marks fidelity, Part A/B classification, and missed matches. Record source-linked evidence, agreement metrics, and accepted thresholds for APP-01, APP-02, APP-04, and EVAL-01. [Evaluation plan](../docs/evaluation.md)
 5. **Owner acceptance.** Record the independent security, privacy, operations, and accessibility decisions before the release owner makes a production decision. [Release acceptance](../docs/release-acceptance.md)

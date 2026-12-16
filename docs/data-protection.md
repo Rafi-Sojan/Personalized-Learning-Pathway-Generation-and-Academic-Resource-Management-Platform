@@ -1,11 +1,13 @@
 # Data Protection and Information Management
 
 **Document ID:** ILR-DATA-001
-**Version:** 2.2
+**Version:** 2.3
 **Status:** Implementation-complete development baseline
-**Last reviewed:** 2026-12-11
+**Last reviewed:** 2026-12-16
 
 ## 1. Data inventory
+
+An academic attribution links a private retained PDF to a program code, scheme, semester and physical page. The account export includes these rows under `exam_paper_scopes` for resources in the account's courses. Resource deletion cascades to the attributions. The normal audit retention policy applies to the save and removal events.
 
 | Data class | Examples | Required controls |
 |---|---|---|

@@ -1,6 +1,6 @@
 # System Design
 
-**Handoff reference · Version 1.1 · 2026-12-11**
+**Handoff reference · Version 1.2 · 2026-12-16**
 
 ## Subject and syllabus flow
 
@@ -11,10 +11,14 @@
 ## Historical questions and frequency
 
 1. The paper importer parses digital text, positional layout, and optional selective OCR within the configured limits. It records printed Part, number, subpart, page, and marks when available. Part A is quiz material and Part B is main-question material when established by the source or uploader.
-2. The v4 matcher proposes verified current-syllabus topics and records ranked evidence. It abstains when the evidence is weak, the margin is too small, or distinct competing exact topics are present. Imported rows begin in `pending_review`. Reviewers can correct fields and transcribe a missing printed row against its retained source. Migration `0015_exam_source_identity` preserves the original import fingerprint during corrections.
+2. The v5 matcher proposes verified current-syllabus topics and records ranked evidence. It abstains when the evidence is weak, the margin is too small, or distinct competing exact topics are present. Imported rows begin in `pending_review`. Reviewers can correct fields and transcribe a missing printed row against its retained source. Migration `0015_exam_source_identity` preserves the original import fingerprint during corrections.
 3. Frequency and repeated wording apply the same syllabus unit, year, text, topic, assessment, and format filters as the archive. Verified mapped main questions contribute to topic counts. Repeated wording uses verified main rows with the same normalized prompt. Both views carry the retained PDF identity and page. Pending and rejected rows contribute zero frequency evidence. [Evaluation record](../docs/evaluation.md) [API specification](../docs/api-specification.md)
 
+4. Revision `0019` records one evidence page for each branch, scheme and semester attributed to a retained PDF. Filters require one matching tuple. Several matching tuples never multiply a question. The account export includes these rows and deleting a resource removes them.
+
 ## Roadmap rules
+
+See [roadmap feasibility](../docs/course-roadmaps.md) for dependency layers, minimum activity durations and capacity calculations.
 
 - Course plans use one owned subject. Semester plans use explicitly selected owned subjects in the same program, scheme, and semester.
 - Printed unit order and accepted prerequisites constrain scheduling. Reviewed historical evidence and learner mastery can change priority within the eligible unit. Verified CIE-only scope excludes those units from SEE coverage and revision.
@@ -29,6 +33,6 @@
 | A paper copy preserves the same serialized PDF pages | The course-scoped paper identity rejects the duplicate with HTTP `409`. |
 | A document-processing attempt fails or its lease expires | Durable state records a retryable or terminal failure according to the configured attempt limit. |
 | Account deletion encounters a storage outage | The account transaction retains private object keys for a bounded worker retry. A successful deletion removes its pending job. |
-| A persistent database needs schema changes | Use the Alembic history and a verified backup for the intended database. The current repository head is `0018_private_object_cleanup`. |
+| A persistent database needs schema changes | Use the Alembic history and a verified backup for the intended database. The current repository head is `0019_exam_paper_scopes`. |
 
 [Document processing service](../backend/app/services/document_processing.py) [Database design](../docs/database-design.md) [Operations runbook](../docs/operations.md)

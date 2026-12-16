@@ -6,12 +6,26 @@ import type { Resource, RoadmapProfile, SyllabusRoadmapProfile } from '../types'
 
 /** Store course syllabus copies, extract their topics, and create roadmap concepts. */
 export function SyllabusSources() {
-  const selection = useOwnedCourse()
-  return <SyllabusWorkspace key={selection.courseId} {...selection} />
+  const { courses, courseId, selectCourse, courseError, loading } = useOwnedCourse()
+  // Keep the selector mounted and focused as subject-specific files and drafts reset.
+  return <main>
+    <div className="eyebrow">Syllabus-driven learning</div>
+    <h1>Syllabus copies</h1>
+    <p className="lede">Store the matching course PDF, extract its unit hierarchy, and verify topics before they influence the concept map, question frequency, or study roadmap.</p>
+    <div className="panel-heading">
+      <label className="inline-select">Subject<select disabled={!courses.length} value={courseId} onChange={(event) => selectCourse(event.target.value)}>
+        {courses.map((course) => <option key={course.id} value={course.id}>{course.code} · {course.title}{course.program_code && course.scheme_year && course.semester ? ` · ${course.program_code}/${course.scheme_year}/S${course.semester}` : ''}</option>)}
+      </select></label>
+    </div>
+    {loading && <p role="status">Loading subjects…</p>}
+    {courseError && <p className="form-error" role="alert">{courseError}</p>}
+    {!loading && !courseError && !courses.length && <p className="empty-state">Create a subject before uploading its syllabus. <Link to="/courses">Add a subject</Link></p>}
+    {courseId && <SyllabusWorkspace key={courseId} courseId={courseId} />}
+  </main>
 }
 
 /** Keep documents, pending uploads, and review drafts bound to one subject. */
-function SyllabusWorkspace({ courses, courseId, selectCourse, courseError, loading }: ReturnType<typeof useOwnedCourse>) {
+function SyllabusWorkspace({ courseId }: { courseId: string }) {
   const requestSequence = useRef(0)
   const fileInput = useRef<HTMLInputElement>(null)
   const [sources, setSources] = useState<Resource[]>([])
@@ -30,12 +44,6 @@ function SyllabusWorkspace({ courses, courseId, selectCourse, courseError, loadi
   /** Refresh stored syllabus copies when the learner changes the course. */
   const refreshSources = useCallback(async () => {
     const request = ++requestSequence.current
-    if (!courseId) {
-      setSources([])
-      setRecords([])
-      setRoadmapProfile(null)
-      return
-    }
     try {
       setError('')
       const [sourceItems, recordItems, profile] = await Promise.all([getSyllabusSources(courseId), getSyllabusRecords(courseId), getSyllabusRoadmapProfile(courseId)])
@@ -65,7 +73,7 @@ function SyllabusWorkspace({ courses, courseId, selectCourse, courseError, loadi
   /** Upload the selected PDF as an owned syllabus source for the active course. */
   async function upload(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (!file || !courseId) return
+    if (!file || busyId) return
     setBusyId('upload')
     setError('')
     setMessage('')
@@ -158,21 +166,15 @@ function SyllabusWorkspace({ courses, courseId, selectCourse, courseError, loadi
 
   const profileData = roadmapProfile?.available ? roadmapProfile.profile as RoadmapProfile : null
 
-  return <main>
-    <div className="eyebrow">Syllabus-driven learning</div>
-    <h1>Syllabus copies</h1>
-      <p className="lede">Store the matching course PDF, extract its unit hierarchy, and verify topics before they influence the concept map, question frequency, or study roadmap.</p>
+  return <>
     <section className="panel">
       <div className="panel-heading"><div><span className="section-kicker">Source document</span><h2>Add a syllabus PDF</h2></div></div>
       <form className="form-grid" onSubmit={upload}>
-        <label>Subject<select required value={courseId} onChange={(event) => selectCourse(event.target.value)}>
-          {courses.map((course) => <option key={course.id} value={course.id}>{course.code} · {course.title}{course.program_code && course.scheme_year && course.semester ? ` · ${course.program_code}/${course.scheme_year}/S${course.semester}` : ''}</option>)}
-        </select></label>
         <label>PDF copy<input ref={fileInput} disabled={busyId === 'upload'} required type="file" accept="application/pdf,.pdf" onChange={(event) => setFile(event.target.files?.[0] ?? null)} /></label>
-        <button className="primary" type="submit" disabled={!courseId || !file || Boolean(busyId)}>{busyId === 'upload' ? 'Uploading…' : 'Store syllabus copy'}</button>
+        <button className="primary" type="submit" disabled={!file} aria-disabled={Boolean(busyId)}>{busyId === 'upload' ? 'Uploading…' : 'Store syllabus copy'}</button>
       </form>
-      {loading && <p role="status">Loading subjects…</p>}
-      {!loading && !courseError && !courses.length && <p className="empty-state">Create a subject before uploading its syllabus. <Link to="/courses">Add a subject</Link></p>}
+      <div role="status">{busyId === 'upload' ? 'Uploading syllabus copy…' : message}</div>
+      {error && <p className="form-error" role="alert">{error}</p>}
     </section>
     {profileData && <section className="panel roadmap-profile-panel">
       <div className="panel-heading"><div><span className="section-kicker">Reviewed planning contract</span><h2>Course roadmap profile</h2></div><span className={`scope-badge ${roadmapProfile?.status === 'verified' ? 'verified' : ''}`}>{roadmapProfile?.status.replace(/_/g, ' ')}</span></div>
@@ -210,7 +212,5 @@ function SyllabusWorkspace({ courses, courseId, selectCourse, courseError, loadi
         </div>
       </article>)}</div> : <p className="empty-state">Upload a syllabus PDF to start building the course concept map.</p>}
     </section>
-    {message && <p role="status">{message}</p>}
-    {(courseError || error) && <p className="form-error" role="alert">{courseError || error}</p>}
-  </main>
+  </>
 }

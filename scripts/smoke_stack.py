@@ -113,7 +113,7 @@ def check_syllabus(client: httpx2.Client, owner: dict[str, str], course_id: str,
 
 def check_paper(client: httpx2.Client, owner: dict[str, str], other: dict[str, str], course_id: str, concept_id: str) -> None:
     """Check private source access and verify that review controls question frequency."""
-    paper = fixture_pdf("CIE 1 Question Paper", "PART B", "1. Explain binary search trees. (5 marks)")
+    paper = fixture_pdf("CIE 1 Question Paper", "CS, 2022 Scheme, Semester 3", "PART B", "1. Explain binary search trees. (5 marks)")
     rows = expect(client.post(
         "/api/v1/exams/import-pdf", headers=owner, params={"course_id": course_id},
         files={"file": ("smoke-paper.pdf", paper, "application/pdf")},
@@ -125,7 +125,10 @@ def check_paper(client: httpx2.Client, owner: dict[str, str], other: dict[str, s
     require(expect(client.get(source, headers=owner), 200).content == paper, "Source PDF differs from the original upload")
     expect(client.get(source, headers=other), 404)
     frequency = "/api/v1/exams/frequency"
-    params = {"course_id": course_id}
+    params = {"course_id": course_id, "program_code": "CS", "scheme_year": 2022, "semester": 3}
+    scope = {"program_code": "CS", "scheme_year": 2022, "semester": 3, "source_page": 1}
+    expect(client.post(f"{source}/scopes", headers=other, json=scope), 404)
+    expect(client.post(f"{source}/scopes", headers=owner, json=scope), 200)
     before = expect(client.get(frequency, headers=owner, params=params), 200).json()
     require(before["question_count"] == 0, "Unreviewed paper row entered frequency counts")
     expect(client.post(
@@ -133,6 +136,10 @@ def check_paper(client: httpx2.Client, owner: dict[str, str], other: dict[str, s
         params={"status": "verified", "concept_id": concept_id},
     ), 200)
     after = expect(client.get(frequency, headers=owner, params=params), 200).json()
+    require(after["units"] == [{"unit_label": "I", "question_count": 1, "retained_pdf_count": 1,
+                                "missing_marks_count": 0, "total_marks": 5}], "Incorrect scoped unit totals")
+    excluded = expect(client.get(frequency, headers=owner, params={**params, "semester": 4}), 200).json()
+    require(excluded["question_count"] == 0, "A paper was attributed to an unrelated semester")
     require(after["mapped_main_question_count"] == 1 and after["topics"][0]["total_marks"] == 5, "Verified frequency lost source evidence")
     expect(client.get(frequency, headers=other, params=params), 404)
 

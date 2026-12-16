@@ -2,6 +2,9 @@ import { api, apiBlob } from './api'
 import type { HistoricalFrequency, HistoricalQuestion, HistoricalRanking } from '../types'
 
 type ExamFilters = {
+  program_code: string
+  scheme_year: string
+  semester: string
   year_from: string
   year_to: string
   search: string
@@ -54,7 +57,19 @@ export type QuestionReviewOptions = {
   corrections?: Partial<Pick<HistoricalQuestion, 'prompt' | 'paper_part' | 'question_kind' | 'question_number' | 'subpart' | 'marks' | 'source_page' | 'difficulty'>>
 }
 
-export type HistoricalPaper = { id: string; title: string; source: string; exam_year: number | null }
+export type PaperScope = { program_code: string; scheme_year: number; semester: number; source_page: number }
+export type HistoricalPaper = { id: string; title: string; source: string; exam_year: number | null; scopes?: PaperScope[] }
+
+/** Update one page-backed attribution without replacing any other shared branches. */
+export function savePaperScope(id: string, scope: PaperScope) {
+  return api<PaperScope>(`/exams/papers/${encodeURIComponent(id)}/scopes`, { method: 'POST', body: JSON.stringify(scope) })
+}
+
+/** Remove only the selected attribution while preserving the PDF and all questions. */
+export function removePaperScope(id: string, scope: PaperScope) {
+  const key = `${encodeURIComponent(scope.program_code)}/${scope.scheme_year}/${scope.semester}`
+  return api<void>(`/exams/papers/${encodeURIComponent(id)}/scopes/${key}`, { method: 'DELETE' })
+}
 export type SourceQuestionInput = Pick<HistoricalQuestion, 'prompt' | 'paper_part' | 'question_kind' | 'subpart' | 'marks' | 'assessment_type'> & {
   question_number: string
   source_page: number

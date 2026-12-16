@@ -1,11 +1,13 @@
 # Staging and Release Evidence Record
 
 **Document ID:** ILR-OPS-003  
-**Version:** 1.3
+**Version:** 1.4
 **Status:** Candidate-specific template; requires an accountable owner  
-**Last reviewed:** 2026-11-25
+**Last reviewed:** 2026-12-16
 
 ## 1. How to use this record
+
+The fields below are reserved for an authorized release candidate. Section 6 records an independent local rehearsal.
 
 Copy this file into the approved private release-evidence store for a named candidate. Do not complete it in the repository with production credentials, personal data, private source documents, backup files, or security-sensitive findings. Every `Pending` item must have an evidence link, an accepted residual risk, or a named owner and due date before the release owner makes a decision.
 
@@ -61,3 +63,21 @@ Use the controls below as inputs, then retain their candidate-specific output ra
 The release owner may approve only when every matrix row has passing evidence or an explicitly accepted residual risk with severity, rationale, owner, expiry/review date, and mitigation plan. A missing Docker runtime, missing source authorization, unavailable OCR evidence, synthetic-only metric, green build without retained artifacts, or unchecked human review is not a passing gate.
 
 If a gate fails, preserve the relevant non-sensitive logs/reports, record the candidate revision and impact, assign remediation, rerun the affected gate, and attach the retest evidence. Do not replace a failed result with a narrative status update.
+
+## 6. Local rehearsal on 2026-12-16
+
+This run used the local working tree based on `a39e6bf` with unpublished changes. No hosted checks, external deployment or production database migration were requested. The image manifests below identify the Podman builds used for local checks.
+
+| Image | Local manifest digest |
+|---|---|
+| Standard API | `sha256:8d15deeb2468d830bf14e55979c944244ff17112bad2bb1de5033bdaae387df4` |
+| OCR API and worker | `sha256:0b07b6e52a8b70639eb5f24036cac028e2de9e38b0ba503026ee7664e7b3c63c` |
+| Frontend | `sha256:2171b756f2845c521befc295cafb708e7b3c85733851f0290d8a657a7d3066e8` |
+
+The disposable standard API stack shared an isolated network with PostgreSQL, Redis, Nginx and the worker. Migrations from an empty database reached `0019_exam_paper_scopes`. Synthetic syllabus processing, concept review, paper ownership, semester filtering, verified unit counts, roadmap generation, protected metrics and the service integration test passed. A readiness probe with ten workers returned 100 successful responses out of 100 with a 157.91 ms p95. This probes readiness only. It cannot establish latency for document processing or concurrent learner traffic.
+
+The OCR container passed all six document regression cases, including real Tesseract on a mixed PDF. A separate PostgreSQL drill validated the checksum sidecar, preserved the original destination on a failed restore and confirmed the restored row after a successful retry. [Trivy results](security-audit.md#local-recheck-on-2026-12-16) cover all three images. Full JSON reports, image identifiers, SPDX inventories and stack output are retained outside version control in `.venv-verification/local-1216/`.
+
+The [local staging launcher](operations.md#local-staging-with-podman) then started a separate OCR-enabled API and worker, a clean PostgreSQL database, Redis and the frontend. Windows reached the login route and API readiness endpoint through loopback. A 390-pixel Chromium session registered a temporary learner, restored the session, fetched the branch catalog and opened Question frequency. The temporary account was deleted with HTTP 204.
+
+An external staging target, hosted CI run, representative workload measurements, recovery objectives, routed alerts, independent security assessment, privacy review and human accessibility acceptance remain outside this local evidence.

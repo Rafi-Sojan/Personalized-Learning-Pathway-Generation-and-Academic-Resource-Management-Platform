@@ -6,7 +6,7 @@ from sqlalchemy.orm import Session
 from app.core.security import create_access_token, get_current_user, hash_password, verify_password
 from app.db.session import get_db
 from app.infrastructure.cache import invalidate_concept_lists, redis_cache
-from app.models import AuditEvent, Concept, ConceptPrerequisite, Course, HistoricalExamQuestion, QuizAttempt, Resource, ResourceConceptMapping, StudyPlan, StudyPlanItem, StudyPlanRevision, SyllabusRecord, SyllabusVersion, TopicProgress, User as UserModel
+from app.models import AuditEvent, Concept, ConceptPrerequisite, Course, ExamPaperScope, HistoricalExamQuestion, QuizAttempt, Resource, ResourceConceptMapping, StudyPlan, StudyPlanItem, StudyPlanRevision, SyllabusRecord, SyllabusVersion, TopicProgress, User as UserModel
 from app.schemas.auth import DeleteAccountRequest, LoginRequest, LoginResponse, RegisterRequest, User
 from app.infrastructure.rate_limiter import enforce_rate_limit, login_limiter
 from app.services.private_object_cleanup import drain_private_object_cleanup, enqueue_private_objects
@@ -74,8 +74,14 @@ def export_account(current_user: UserModel = Depends(get_current_user), db: Sess
     syllabus_versions = db.scalars(select(SyllabusVersion).where(SyllabusVersion.course_id.in_(course_ids))).all() if course_ids else []
     syllabus_records = db.scalars(select(SyllabusRecord).where(SyllabusRecord.course_id.in_(course_ids))).all() if course_ids else []
     historical_questions = db.scalars(select(HistoricalExamQuestion).where(HistoricalExamQuestion.course_id.in_(course_ids))).all() if course_ids else []
+    paper_scopes = db.scalars(select(ExamPaperScope).where(ExamPaperScope.resource_id.in_(resource_ids))).all() if resource_ids else []
     audit_events = db.scalars(select(AuditEvent).where(AuditEvent.actor_id == current_user.id)).all()
     return JSONResponse({
+        "exam_paper_scopes": [
+            {"resource_id": item.resource_id, "program_code": item.program_code, "scheme_year": item.scheme_year,
+             "semester": item.semester, "source_page": item.source_page}
+            for item in paper_scopes
+        ],
         "user": {"id": current_user.id, "email": current_user.email, "name": current_user.name, "role": current_user.role},
         "courses": [{"id": item.id, "code": item.code, "title": item.title, "description": item.description, "program_code": item.program_code, "scheme_year": item.scheme_year, "semester": item.semester, "origin": item.origin, "catalog_course_id": item.catalog_course_id} for item in courses],
         "concepts": [{"id": item.id, "course_id": item.course_id, "name": item.name, "difficulty": item.difficulty, "status": item.status, "unit_label": item.unit_label, "unit_sequence": item.unit_sequence, "source_page": item.source_page, "syllabus_version_id": item.syllabus_version_id, "parent_concept_id": item.parent_concept_id, "estimated_minutes": item.estimated_minutes} for item in concepts],

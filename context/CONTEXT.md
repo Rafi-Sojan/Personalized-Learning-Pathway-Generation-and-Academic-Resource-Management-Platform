@@ -1,8 +1,8 @@
 # Project Context for Model Handoffs
 
 **Document type:** Continuation brief  
-**Version:** 2.5
-**Last reviewed:** 2026-12-11
+**Version:** 2.6
+**Last reviewed:** 2026-12-16
 **Use with:** [`AGENTS.md`](AGENTS.md) and [`PLAN.md`](PLAN.md)
 
 | Handoff file | Use |
@@ -24,7 +24,7 @@ The product uses uploaded RVCE syllabus copies and question papers as its primar
 |---|---|
 | `frontend/` | React 19, Vite, TypeScript, routing, dashboard, syllabus, concept map, roadmap, and question-frequency UI. |
 | `backend/app/` | FastAPI routes, authentication, authorization, SQLAlchemy models, business services, storage and worker integrations. |
-| `backend/migrations/` | Authoritative Alembic schema history. The repository head is `0018_private_object_cleanup`. |
+| `backend/migrations/` | Authoritative Alembic schema history. The repository head is `0019_exam_paper_scopes`. |
 | `ml/` | Bounded PDF/text processing, hybrid explainable concept matching, dependency-aware prioritization, scheduling, and computed evaluation. |
 | `scoring-engine/` | C++17 ranking library and CLI. |
 | `database/` | SQL references, RVCE source manifests/candidate data, seeds, and diagrams. |
@@ -35,6 +35,8 @@ The product uses uploaded RVCE syllabus copies and question papers as its primar
 The system is a modular monolith: the browser calls FastAPI; the API enforces authentication and ownership, persists through SQLAlchemy, and uses deterministic Python learning utilities. PostgreSQL and Redis are provisioned by Compose. Local storage is available for development; S3-compatible private storage is supported for deployment. Redis can be unavailable in development, with a process-local fallback.
 
 ## 3. Current product and data rules
+
+The 2026-12-16 update adds matcher `rvce-hybrid-lexical-v5`, source-backed branch and semester filters, missing-mark coverage, revised workload allocation, accessible concept lists and a catalog review worksheet. Use [the current checklist](CHECKLIST.md) and [evaluation §6.11](../docs/evaluation.md#611-ma211tc-source-comparison-on-2026-12-16) for current counts. The earlier pilot and sweep results below are historical. Do not publish or deploy externally without new authorization.
 
 The December 11 repository sweep covers the subject-selection and ingestion UI, course and unit extraction, verified frequency, deferred private-file cleanup, and packaged catalog validation. Review the [verification record](../docs/testing.md#246-repository-sweep-on-2026-12-11) and the [source replay](../docs/evaluation.md#610-repository-sweep-and-source-replay) when resuming work.
 
@@ -91,8 +93,8 @@ The five-phase work was handed off on 2026-12-06 and the execution goal was clea
 | Local quality gates | 166 Python tests passed with two service-dependent cases skipped in the default run and exercised separately. Ruff, mypy, release verification, the frontend production build, and 17 Chromium scenarios passed. SQLite and disposable PostgreSQL migration checks reached `0015_exam_source_identity`. [Testing specification](../docs/testing.md) |
 | Runtime and operations | Disposable WSL Podman checks exercised PostgreSQL, Redis fallback and recovery, the standalone document worker, real Tesseract, private source access, protected metrics, question frequency, roadmap persistence, and checksum-verified restore. The local readiness sample returned 100 of 100 fully ready requests at 64.69 ms p95. Prometheus rule fixtures passed. This evidence belongs to the disposable environment. [Testing specification](../docs/testing.md) |
 | Supply chain | React Router `7.18.7`, Nginx `1.30.8`, and targeted OS package updates cleared the local npm audit and all three rebuilt image gates for HIGH and CRITICAL findings with available fixes. Python reported zero advisories across 59 resolved packages. Full image reports retain 47 backend and 77 OCR findings without available fixes, including the OCR `libxml2` finding `CVE-2026-6653` rated CRITICAL by Trivy. Runtime verification of the rebuilt images, hosted candidate checks, and owner risk disposition remain open. [Security audit](../docs/security-audit.md#2026-12-06-local-verification) |
-| MA211TC academic quality | Automatic import matched 62 of 66 printed question identities and 28 of 66 marks. Four source-linked manual entries brought the isolated pending archive to 66 identities. Pending entries contributed zero frequency. The paired topic sample improved from 4 to 11 correct out of 38 expected assignments, with zero wrong suggestions in v4, 23 missed suggestions on emitted rows, and four missing question rows. Independent validation on representative authorized sources remains open. [Evaluation record](../docs/evaluation.md#6-supplied-layout-conformance-checks) |
-| RVCE source review | The 2026-12-07 replay covered 561 originals and 4,911 physical pages. The isolated API checked 180 pending transcriptions from 15 source PDFs, including the corrected `AI374TFB` scan. The annotated MA211TC check retained 63 identities and 32 exact marks. Remaining printed-location conflicts, date gaps, and academic validation are tracked in the review. [Evaluation record](../docs/evaluation.md#68-source-review-and-layout-reconciliation) |
+| MA211TC academic quality | The current layout recovered 66 identities, 47 exact marks and zero wrong marks. Matcher v5 made 26 correct suggestions out of 38 expected mappings, with 12 misses and zero wrong suggestions in this development sample. [Source comparison](../docs/evaluation.md#611-ma211tc-source-comparison-on-2026-12-16) |
+| RVCE source review | The December 16 run checked 561 sources and 4,911 physical pages. Of 530 question PDFs, 521 yielded candidate questions. Review 167 repeated locations, the nine files with no candidates and the unnumbered syllabus sections. [Corpus replay](../docs/evaluation.md#612-corpus-replay-on-2026-12-16) |
 | Acceptance | The formal register tracks candidate CI and staging verification, academic scope and catalog approval, source rights and corpus review, security risk disposition, privacy, manual accessibility review, and the release decision. [Completion and acceptance register](../docs/remaining-targets.md) |
 
 ### Implementation history

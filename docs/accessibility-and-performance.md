@@ -1,11 +1,13 @@
 # Accessibility and Performance Acceptance
 
 **Document ID:** ILR-FE-002  
-**Version:** 1.0  
+**Version:** 1.1
 **Status:** Automated baseline; manual acceptance pending  
-**Last reviewed:** 2026-10-28
+**Last reviewed:** 2026-12-16
 
 ## 1. Automated controls
+
+The December 16 Chromium run passed 43 scenarios. Keyboard tests cover the skip link, active route, dialog focus containment, focus restoration, reduced motion, viewport changes, and course and weekday selection. The concept list exposes hierarchy, review state and source pages without requiring graph interaction. Tests also exercise narrow layouts, long subject names and paper attribution at 360 pixels. A manual screen-reader session, device testing and learner sign-off remain open.
 
 - Playwright provisions Chromium in CI and verifies login labels, navigation, and authenticated resource workflows.
 - Lighthouse runs against the built frontend with accessibility threshold `0.90` and performance threshold `0.70`.

@@ -1,9 +1,9 @@
 # Logical Data Model
 
 **Document ID:** ILR-DB-DIAG-001
-**Version:** 1.3
+**Version:** 1.4
 **Status:** Development baseline
-**Last reviewed:** 2026-11-10
+**Last reviewed:** 2026-12-16
 
 This diagram is a high-level relationship view. The SQLAlchemy models, `database/init.sql`, and Alembic migrations remain authoritative for columns, constraints, indexes, and migration history.
 
@@ -13,6 +13,7 @@ erDiagram
   RVCE_SYLLABUS_COURSES o|--o{ COURSES : verifies_origin
   COURSES ||--o{ CONCEPTS : contains
   COURSES ||--o{ ACADEMIC_RESOURCES : stores
+  ACADEMIC_RESOURCES ||--o{ EXAM_PAPER_SCOPES : documents
   COURSES ||--o{ SYLLABUS_VERSIONS : versions
   SYLLABUS_VERSIONS ||--o{ SYLLABUS_RECORDS : extracts
   ACADEMIC_RESOURCES ||--o{ SYLLABUS_RECORDS : proves

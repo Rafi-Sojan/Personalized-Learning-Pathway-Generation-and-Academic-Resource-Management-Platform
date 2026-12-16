@@ -1,11 +1,13 @@
 # Project Audit Log
 
-**Handoff reference · Version 1.1 · 2026-12-07**
+**Handoff reference · Version 1.2 · 2026-12-16**
 
 This log records material project findings, observed checks, and unresolved decisions for maintainers. The linked records hold the supporting evidence and approval history.
 
 | Date | Area | Observation | Disposition and evidence |
 |---|---|---|---|
+| 2026-12-16 | Ingestion and evidence | The first replay admitted worked solution steps as questions in CS344AI. A revised check pairs the dated course header, filled answers and numbered prompt beginnings. | The final replay introduced zero new repeated locations versus December 11. Review 167 remaining locations. [Evaluation](../docs/evaluation.md#612-corpus-replay-on-2026-12-16) |
+| 2026-12-16 | Application and data model | Added optional paper scopes under revision 0019, unit counts, scope export, matcher v5, improved scheduling and learner navigation. | [Regression evidence](../docs/testing.md#248-cross-module-verification-on-2026-12-16). Local deployment only. |
 | 2026-11-25 | Academic review evidence | The catalog export produced 207 candidate rows and two quarantined conflicts. A repeated export preserved the original worksheet checksum. | Reviewer decisions and approved branch mappings remain open. [Export verification](../docs/testing.md#221-review-packet-preservation-verification-added-2026-11-25) |
 | 2026-12-06 | Parsing and marks | The MA211TC automatic import matched 62 of 66 printed identities and 28 of 66 marks. Four source-linked entries completed the 66-row pending archive, which contributed zero frequency evidence. | Remaining parser gaps and independent sampling are tracked in APP-02 and EVAL-01. [Evaluation plan](../docs/evaluation.md#6-supplied-layout-conformance-checks) |
 | 2026-12-06 | Topic mapping | In the paired MA211TC sample, correct suggestions increased from 4 to 11 of 38 expected assignments. The v4 run showed zero incorrect suggestions, 23 missed suggestions on emitted rows, and four missing question rows. | Retain the sample as local development evidence and seek independent replication on representative authorized sources. [Paired topic comparison](../docs/evaluation.md#61-paired-ma211tc-topic-comparison) |
