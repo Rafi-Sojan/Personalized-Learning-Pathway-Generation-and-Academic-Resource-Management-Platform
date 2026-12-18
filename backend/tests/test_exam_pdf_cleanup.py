@@ -662,3 +662,23 @@ def test_question_review_checks_the_page_against_the_retained_pdf(monkeypatch: p
     assert client.post(add_review_url, headers=headers, params={"status": "verified"}).status_code == 200
     frequency = client.get("/api/v1/exams/frequency", headers=headers, params={"course_id": course_id})
     assert frequency.json()["question_count"] == 2
+
+
+def test_printed_question_preview_is_private() -> None:
+    """Check the visual flag, original page rendering and cross-owner isolation."""
+    headers = register_learner(client)
+    course = client.post("/api/v1/courses", headers=headers, json={"code": "FIG1", "title": "Printed diagrams"})
+    paper = fixture_pdf("Question Paper", "PART B", "1. Use Fig. 1 to determine the current. (5 marks)")
+    response = client.post("/api/v1/exams/import-pdf", headers=headers, params={"course_id": course.json()["id"]},
+                           data={"source": "CIE I", "assessment_type": "test"},
+                           files={"file": ("diagram.pdf", paper, "application/pdf")})
+    assert response.status_code == 201, response.text
+    row, = response.json()
+    assert row["mapping_metadata"]["source_visual_required"]
+    path = f"/api/v1/exams/questions/{row['id']}/preview"
+    assert client.get(path, headers=register_learner(client)).status_code == 404
+    preview = client.get(path, headers=headers)
+    assert preview.status_code == 200
+    assert preview.headers["content-type"] == "image/png"
+    assert "no-store" in preview.headers["cache-control"]
+    assert preview.content.startswith(b"\x89PNG")

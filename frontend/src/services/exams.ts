@@ -98,6 +98,8 @@ export const reviewExamQuestion = (questionId: string, status: 'verified' | 'rej
   })
 }
 
-/** Load an authenticated original paper PDF for source-page inspection. */
+/** Fetch the printed cell or page for a question as a private PNG. */
 export const getExamQuestionPreview = (id: string) => apiBlob(`/exams/questions/${encodeURIComponent(id)}/preview`)
+
+/** Load an authenticated original paper PDF for source-page inspection. */
 export const getExamPaperPdf = (resourceId: string) => apiBlob(`/exams/papers/${encodeURIComponent(resourceId)}`)

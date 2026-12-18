@@ -368,7 +368,7 @@ def main() -> int:
         pages = list(reader.pages)
         plain = "\n".join(mark_exam_page(index, page.extract_text() or "") for index, page in enumerate(pages, 1))
         layout = extract_layout_text(pages, max_chars=500_000)
-        selected = select_question_paper_extraction(pages, plain, max_chars=500_000, part_a_is_quiz=True)
+        selected = select_question_paper_extraction(pages, plain, max_chars=500_000, part_a_is_quiz=True, pdf_data=args.paper.read_bytes())
         results = {
             "plain": score_extraction(expected, marks, parse_question_records(plain, part_a_is_quiz=True)),
             "layout": score_extraction(expected, marks, parse_question_records(layout, part_a_is_quiz=True, table_layout=True)),
