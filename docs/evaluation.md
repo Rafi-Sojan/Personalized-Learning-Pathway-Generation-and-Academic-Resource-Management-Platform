@@ -276,3 +276,43 @@ The two photographed tables in AISE CIE-2 and POME improvement CIE still fail th
 APP-04 shall sample at least one approved representative course from each course type used by the scheduler: theory, numerical theory, theory/lab, programming, project, CAD/graphics, language, objective HSS, and health/practice. Reviewers shall annotate the printed profile fields, identify CIE/SEE-only scope, compare extracted and corrected workload, inspect hard unit/dependency order, and rate whether each generated activity belongs to the course and assessment mode. Semester cases shall include realistic explicit course selections, unavailable days, infeasible capacity, and reserved revision.
 
 The acceptance report shall state profile-field precision, reviewer correction rate, absolute/percentage workload error, unit-order violations, inappropriate activity rate, capacity/deadline failures, and reviewer usefulness. Thresholds require an accountable academic/learning-quality decision before the benchmark is run. The deterministic factors and regression tests prevent software regressions but do not close APP-04 without that report.
+
+## 8. RVCE CIE extraction review of 18 December 2026
+
+The local replay covered the 749 unique source hashes in the 17 December inventory. It used 679 PDFs and 70 Word documents converted offline with LibreOffice. The 3,285 pages include conversion output. For a Word source, reviewers must confirm that all embedded photographs appear in that output. The replay read the source files without importing candidates into a live database. It bypassed the upload size check for 15 files above 10 MiB. The API retains its configured upload limits.
+
+### 8.1 Extraction and evidence
+
+1. Preserve physical page numbers across digital text and selective OCR. Parse explicit quiz and test headings, printed Parts A and B, numbered subparts, and OCR cells. Use the configured Part A convention when a printed label is absent.
+2. Compare the existing text and layout result with the ruled table on the original PDF. A recognized row requires a printed number or anchored subpart, question text, marks and grading columns. Reject incomplete tables and stop on solution headings. Retain nested case tasks inside a single printed question cell.
+3. On eligible photographs, try cell and positioned recovery. Where labels are unreadable, the last fallback requires both sections, aligned marks, and independent grading evidence for at least three quarters of the anchors. Leave unreadable values empty. Recovered rows remain partial.
+4. Trim known administrative material and flag fragile notation, diagrams and OCR debris. Preserve the original paper. The authenticated GET /api/v1/exams/questions/{question_id}/preview endpoint applies existing paper access rules and returns a private PNG of the source cell or page. A page correction clears stale crop coordinates. Reviewers should open the full PDF for shared context and confirm the prompt, number, part, marks and course before verification.
+5. Keep the archive review gate in place. A printed row, quiz variant or question bank entry alone cannot establish the frequency of an exam question. Do not promote candidates based on automated screening alone.
+
+### 8.2 Measured results
+
+The second full run was followed by a targeted replay of 105 PDFs and all 70 Word conversions for changes to answer filtering. The table uses the latest completed output per original hash.
+
+| Measure | Previous | Rebuilt |
+| --- | ---: | ---: |
+| Files producing candidates | 690 | 661 |
+| Files without candidates | 59 | 88 |
+| Candidate rows | 8,020 | 7,449 |
+| Quiz candidates | 1,685 | 1,977 |
+| Main candidates | 6,335 | 5,472 |
+| Rows with marks | 3,571 | 3,543 |
+| Repeated source locations | 350 | 265 |
+| Invalid page references | 0 | 0 |
+| OCR processing problems | 3 | 0 |
+
+All 7,449 candidates were screened. The local review queue contains 3,714 rows with at least one signal, including manual sample findings. Signals overlap. The parser marked 2,504 rows partial, including 626 requiring visual context. The run retained 1,064 cell coordinates. These counts measure coverage and review workload. They cannot estimate precision or recall.
+
+The MA211TC CIE set yielded six quiz and eight main rows. Its four quiz variants yielded 24 rows. The previously rejected Cloud Computing, AISE and POME photographs yielded 10, 15 and 10 partial candidates respectively. Unreadable numbers and marks still require transcription. Of 33 files that lost all earlier candidates, 27 have scheme, answer or key indicators in their filenames. Review all 88 empty outputs against the sources to assess missed questions.
+
+### 8.3 Limits and regression checks
+
+Of the original 40 sampled candidates, six usable rows were retained, eight improved, nine administrative or answer rows were excluded and seventeen still require review. Improvement can mean a corrected section, boundary or mark. It does not guarantee exact transcription. Remaining risks include merged scan rows, missing case context, symbols and subscripts, undetected worked answers and incomplete Word conversions.
+
+The measured output retains three Part B quiz entries from a marking scheme. A subsequent regression fix prevents a nested quiz heading from reopening a digital answer packet without a new paper masthead. Its focused test passed. The last container replays were declined, so no aggregate improvement is attributed to that fix.
+
+For regression testing, run the exam boundary and PDF API tests. Run the mixed-page OCR regression in the OCR runtime. For a source-bound paper and its annotation, use scripts/evaluate_exam_layout.py to compare plain text, layout and selected extraction with the original PDF bytes. The local review package under tmp/cie-check/rebuilt contains the paper inventory, question text, review signals, empty outputs and sample comparisons. It contains private source material and stays outside version control.

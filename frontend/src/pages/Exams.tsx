@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { useLocation } from 'react-router-dom'
+import { PrintedQuestion } from '../components/exams/PrintedQuestion'
 import { QuestionReviewForm } from '../components/exams/QuestionReviewForm'
 import { SourceQuestionForm } from '../components/exams/SourceQuestionForm'
 import { PaperScopeEditor } from '../components/exams/PaperScopeEditor'
@@ -322,6 +323,9 @@ function CourseExams({ courses, courseId, selectCourse, courseError, loading: co
           {question.review_status === 'pending_review' && question.mapping_metadata.source_label_inferred && <p className="mapping-evidence">Confirm this reconstructed question number on the original paper before verification.</p>}
           {question.review_status === 'pending_review' && question.mapping_metadata.source_extraction_partial && <p className="mapping-evidence">Check this partial extraction against the original PDF. Fill in the printed question number before verifying an unnumbered row.</p>}
           {question.review_status === 'pending_review' && question.mapping_metadata.source_identity_conflict && <p className="mapping-evidence">Another extracted row uses this printed location. Compare both rows with the original before verification.</p>}
+          {question.mapping_metadata.source_visual_required && <p className="mapping-evidence">Check the printed notation, diagram or shared context before using this question.</p>}
+          {question.source_resource_id && question.source_page &&
+            <PrintedQuestion key={question.id + ':' + question.source_page} id={question.id} cropped={!!question.mapping_metadata.source_box} />}
           {question.source_resource_id && <button className="secondary" type="button" onClick={() => void openSourcePaper(question.source_resource_id!, question.source_page)}>Open original PDF{question.source_page ? ` · page ${question.source_page}` : ''}</button>}
           <QuestionReviewForm key={question.review_status} question={question} concepts={concepts} onReview={(status, options) => saveQuestionReview(question, status, options)} />
         </div>

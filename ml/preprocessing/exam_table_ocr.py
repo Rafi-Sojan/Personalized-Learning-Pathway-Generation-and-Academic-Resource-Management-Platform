@@ -310,6 +310,14 @@ def _recover_curved_table(data: bytes, *, part_a_is_quiz: bool, max_chars: int) 
 
 def recover_exam_table(data: bytes, *, part_a_is_quiz: bool, max_chars: int) -> Sequence[ParsedQuestion]:
     """Prefer complete cell recovery and otherwise try anchored, reviewable table rows."""
+    import fitz
+    from ml.preprocessing.exam_cells import is_answer_sheet
+    from ml.preprocessing.exam_quality import review_rows
+
+    # Never revive rejected schemes simply because the first pass had no rows.
+    with fitz.open(stream=data, filetype="pdf") as document:
+        if not 1 <= len(document) <= 4 or is_answer_sheet(document[0].get_text(sort=True)):
+            return []
     deadline = monotonic() + 45
     try:
         recovered = _recover_curved_table(data, part_a_is_quiz=part_a_is_quiz, max_chars=max_chars)
@@ -318,8 +326,8 @@ def recover_exam_table(data: bytes, *, part_a_is_quiz: bool, max_chars: int) -> 
     except ValueError:
         recovered = []
     if recovered:
-        return recovered
+        return review_rows(list(recovered))
     recovered = recover_positioned_tables(data, part_a_is_quiz=part_a_is_quiz, deadline=deadline)
     if sum(len(row.prompt) for row in recovered) > max_chars:
         raise ExamTableTextLimit("Question table OCR text exceeds the configured extraction limit")
-    return recovered
+    return review_rows(list(recovered))

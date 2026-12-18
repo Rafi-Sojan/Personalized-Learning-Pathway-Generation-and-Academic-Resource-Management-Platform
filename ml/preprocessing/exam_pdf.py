@@ -288,6 +288,25 @@ def _reconcile_layout_pages(
 
 def select_question_paper_extraction(
     pages: Sequence[PageObject], plain_text: str, *, max_chars: int, part_a_is_quiz: bool,
+    ocr_pages: Mapping[int,str] | None = None, pdf_data: bytes | None = None,
+) -> QuestionPaperExtraction:
+    """Combine the bounded text pass with ruled source cells when PDF bytes are available."""
+    result = _select_text(pages, plain_text, max_chars=max_chars, part_a_is_quiz=part_a_is_quiz, ocr_pages=ocr_pages)
+    if pdf_data is None:
+        return result
+    from ml.preprocessing.exam_cells import reconcile_cells
+
+    try:
+        rows = reconcile_cells(pdf_data, result.questions, part_a_is_quiz=part_a_is_quiz, max_chars=max_chars, ocr_pages=ocr_pages)
+    except (ImportError, RuntimeError, ValueError, IndexError, KeyError, ArithmeticError, TypeError):
+        return result
+    if rows == result.questions:
+        return result
+    return QuestionPaperExtraction(result.text, rows, "mixed_cells_ocr" if ocr_pages else "cells")
+
+
+def _select_text(
+    pages: Sequence[PageObject], plain_text: str, *, max_chars: int, part_a_is_quiz: bool,
     ocr_pages: Mapping[int, str] | None = None,
 ) -> QuestionPaperExtraction:
     """Use positional extraction for detached digital labels while preserving scanned page text."""

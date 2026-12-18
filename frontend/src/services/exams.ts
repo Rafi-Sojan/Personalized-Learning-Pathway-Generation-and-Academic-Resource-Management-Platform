@@ -99,4 +99,5 @@ export const reviewExamQuestion = (questionId: string, status: 'verified' | 'rej
 }
 
 /** Load an authenticated original paper PDF for source-page inspection. */
+export const getExamQuestionPreview = (id: string) => apiBlob(`/exams/questions/${encodeURIComponent(id)}/preview`)
 export const getExamPaperPdf = (resourceId: string) => apiBlob(`/exams/papers/${encodeURIComponent(resourceId)}`)

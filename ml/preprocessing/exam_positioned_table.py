@@ -198,6 +198,71 @@ def rows_from_words(words: list[Word], width: int, *, source_page: int, part_a_i
     return combined
 
 
+def rows_from_grades(words: list[Word], width: int, *, source_page: int, part_a_is_quiz: bool) -> list[ParsedQuestion]:
+    """Recover two-part scans from aligned M/BT/CO cells when number OCR is unreliable.
+
+    Require independent grade evidence throughout the table. Never invent a
+    missing number, marks value or subpart from the number of rows.
+    """
+    headers = _headers(words, width)
+    if len(headers) != 1:
+        return []
+    header = headers[0]
+    sections, footer, assessment, solution = _landmarks(words, headers)
+    if solution or [part for _, part in sections] != ["A", "B"]:
+        return []
+    start, split = sections[0][0], sections[1][0]
+    gap = header.separation
+    anchors = sorted((word for word in words if max(header.y, start) < word.y < footer
+                      and abs(word.x - header.marks) < gap * .74
+                      and re.fullmatch(r"0?[1-9]|1\d|20|[sS]", word.text)), key=lambda word: word.y)
+    if not 4 <= len(anchors) <= 40 or any(b.y - a.y < header.height * .8 for a, b in zip(anchors, anchors[1:])):
+        return []
+    supported = sum(any(
+        .55 * gap < word.x - anchor.x < 2.65 * gap and abs(word.y - anchor.y) < header.height
+        and re.fullmatch(r"(?:L|C[O0])?0?[1-6ISl]", word.text, re.I) for word in words
+    ) for anchor in anchors)
+    if supported < .75 * len(anchors):
+        return []
+    result = []
+    last_number = None
+    for i, anchor in enumerate(anchors):
+        part = "A" if anchor.y < split else "B"
+        # A small inset prevents a slightly tilted line from absorbing its neighbour.
+        top = max(start if part == "A" else split, anchor.y - .75 * header.height)
+        end = min(split if part == "A" else footer,
+                  anchors[i + 1].y - .75 * header.height if i + 1 < len(anchors) else footer)
+        left = header.number + .66 * gap
+        body = [word for word in words if top < word.y < end and left < word.x < anchor.x - .45 * gap]
+        prompt = " ".join(word.text for line in _visual_lines(body) for word in line).strip(" |:-")
+        if len(prompt) < 10 or not re.search(r"[a-zA-Z]{3}", prompt):
+            return []
+        labels = sorted((word for word in words if abs(word.y - anchor.y) < header.height * .75
+                         and abs(word.x - header.number) < gap * .95
+                         and _LABEL.fullmatch(word.text.strip("_.() "))), key=lambda word: word.x)
+        label = _LABEL.fullmatch("".join(word.text.strip("_.() ") for word in labels))
+        number = (label["number"] or label["decimal"]) if label else None
+        subpart = label["subpart"] if label else None
+        if part == "B" and label:
+            if label["continuation"] and last_number and label["continuation"].lower() == "b":
+                number, subpart = last_number, "b"
+            last_number = number if subpart and subpart.lower() == "a" else None
+        else:
+            last_number = None
+        if subpart:
+            prompt = re.sub(r"^" + re.escape(subpart) + r"\)\s+", "", prompt, flags=re.I)
+        mark = float(anchor.text) if anchor.text.isdigit() else None
+        result.append(ParsedQuestion(
+            prompt=prompt, paper_part=part, question_kind="quiz" if part == "A" and part_a_is_quiz else "main",
+            question_number=number, subpart=subpart, marks=mark,
+            source_page=source_page, assessment_type=assessment, source_extraction_partial=True,
+        ))
+    if any(sum(row.paper_part == part and row.marks is not None for row in result) < 1 for part in ("A", "B")):
+        return []
+    return result
+
+
+
 def _ocr_words(image: Image, deadline: float) -> list[Word]:
     """Recognize spatial word boxes with a bounded local Tesseract call."""
     import pytesseract
@@ -215,6 +280,7 @@ def recover_positioned_tables(data: bytes, *, part_a_is_quiz: bool, deadline: fl
     """Try coordinate-based extraction on a short photographed question paper."""
     import fitz
     from PIL import Image as PILImage
+    from ml.preprocessing.exam_cells import is_answer_sheet
 
     result: list[ParsedQuestion] = []
     with fitz.open(stream=data, filetype="pdf") as pdf:
@@ -235,7 +301,7 @@ def recover_positioned_tables(data: bytes, *, part_a_is_quiz: bool, deadline: fl
                      for x0, y0, x1, y1, text, *_ in page.get_text("words", clip=clip)]
             headers = _headers(words, round(clip.width * scale))
             solution = bool(headers and _landmarks(words, headers)[3])
-            if solution or _SOLUTION.search(" ".join(page.get_text("text").split()[:120])):
+            if solution or is_answer_sheet(page.get_text(sort=True)) or _SOLUTION.search(" ".join(page.get_text("text").split()[:120])):
                 if not result:
                     return []
                 continue
@@ -246,5 +312,7 @@ def recover_positioned_tables(data: bytes, *, part_a_is_quiz: bool, deadline: fl
             selected: list[ParsedQuestion] = max(
                 (embedded, recognized), key=lambda rows: (len(rows), sum(row.marks is not None for row in rows)),
             )
+            if not selected:
+                selected = rows_from_grades(words, raster.width, source_page=page.number + 1, part_a_is_quiz=part_a_is_quiz)
             result.extend(selected)
     return result

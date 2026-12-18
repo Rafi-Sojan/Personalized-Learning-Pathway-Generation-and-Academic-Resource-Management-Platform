@@ -285,7 +285,7 @@ async def import_question_paper_pdf(
         extraction = QuestionPaperExtraction(text, [ParsedQuestion(**manual.model_dump())], mode)
     else:
         extraction = select_question_paper_extraction(
-            pages, text, max_chars=settings.max_extracted_text_chars, part_a_is_quiz=part_a_is_quiz, ocr_pages=ocr_pages,
+            pages, text, max_chars=settings.max_extracted_text_chars, part_a_is_quiz=part_a_is_quiz, ocr_pages=ocr_pages, pdf_data=data,
         )
     unsafe_table = manual is None and needs_photographed_table_recovery(pages, extraction.questions)
     if unsafe_table or (manual is None and settings.ocr_enabled and can_retry_empty_scanned_paper(pages, extraction)):
@@ -399,6 +399,10 @@ def _persist_parsed_questions(
             metadata["source_label_inferred"] = True
         if parsed.source_extraction_partial:
             metadata["source_extraction_partial"] = True
+        if parsed.source_visual_required:
+            metadata["source_visual_required"] = True
+        if parsed.source_box and source_resource_id:
+            metadata["source_box"] = list(parsed.source_box)
         question.mapping_metadata = metadata
         questions.append(question)
     if not questions:
@@ -841,6 +845,8 @@ def review_question(
             Resource.kind == "historical_exam_pdf",
         ))
         _validate_source_page(resource, new_page)
+    if "source_page" in changes and "source_box" in question.mapping_metadata:
+        question.mapping_metadata = {k: v for k, v in question.mapping_metadata.items() if k != "source_box"}
     concept = None
     if concept_id is not None and not clear_concept:
         concept = next((item for item in _verified_syllabus_concepts(question.course_id, db) if item.id == concept_id), None)
@@ -868,6 +874,7 @@ def review_question(
         question.question_format = question_format
     source_flags = {key: question.mapping_metadata[key] for key in (
         "source_label_inferred", "source_extraction_partial", "source_identity_conflict",
+        "source_visual_required", "source_box",
     ) if key in question.mapping_metadata}
     if clear_concept or ("prompt" in changes and concept is None):
         question.concept_id = None
@@ -913,3 +920,37 @@ def get_source_paper(resource_id: str, current_user: User = Depends(get_current_
         media_type="application/pdf",
         headers={"Content-Disposition": f"inline; filename*=UTF-8''{filename}", "X-Content-Type-Options": "nosniff"},
     )
+
+
+@router.get("/questions/{question_id}/preview", response_class=Response)
+def preview_printed_question(
+    question_id: str, current_user: User = Depends(get_current_user), db: Session = Depends(get_db),
+) -> Response:
+    """Show the owned printed cell or source page without exposing a storage path."""
+    import fitz
+
+    question = db.get(HistoricalExamQuestion, question_id)
+    if not question or not question.source_resource_id or not question.source_page:
+        raise HTTPException(status_code=404, detail="Question source not found")
+    resource = _source_paper_for_user(db, question.source_resource_id, current_user)
+    assert resource.storage_key is not None
+    data = storage.read_bytes(resource.storage_key)
+    try:
+        with fitz.open(stream=data, filetype="pdf") as document:
+            if not 1 <= question.source_page <= len(document):
+                raise ValueError("Invalid page")
+            page = document[question.source_page - 1]
+            box = question.mapping_metadata.get("source_box")
+            clip = page.rect
+            if isinstance(box, list) and len(box) == 4 and not page.rotation:
+                clip = clip & fitz.Rect(box)
+            if clip.is_empty or clip.is_infinite:
+                raise ValueError("Invalid area")
+            scale = min(3.0, 1600 / clip.width, 2000 / clip.height)
+            image = page.get_pixmap(matrix=fitz.Matrix(scale, scale), clip=clip, alpha=False, annots=False)
+            png = image.tobytes("png")
+    except (ValueError, RuntimeError, TypeError, IndexError, OverflowError) as exc:
+        raise HTTPException(status_code=422, detail="Could not render the printed question") from exc
+    return Response(content=png, media_type="image/png", headers={
+        "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff",
+    })

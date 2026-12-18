@@ -8,6 +8,8 @@ from collections.abc import Collection
 from dataclasses import dataclass
 from statistics import median
 
+from ml.preprocessing.exam_quality import normalize_ocr_row, review_rows
+
 
 _PAGE_MARKER = re.compile(r"^\s*\[\[PAGE\s+(\d+)\]\]\s*$", re.IGNORECASE)
 _PART_HEADER = re.compile(r"\bPART\s*[-:–—]?\s*([A-D])\b", re.IGNORECASE)
@@ -75,7 +77,7 @@ _NUMBERED_ADMIN_INSTRUCTION = re.compile(
 _QUESTION_AREA_STOP = re.compile(
     r"^\s*(?:(?P<footer>COURSE\s+OUTCOMES?|BT\s+LEVELS?\s+L1\s+L2\s+L3)|"
     r"CO\s*-?\s*PO\s+MAPPING|BLOOM'?S?\s+TAXONOMY|"
-    r"RUBRIC\s+FOR|SCHEME\s*(?:AND|&)\s*SOLUTION)\b",
+    r"RUBRIC\s+FOR|SCHEME\s*(?:AND|&)\s*SOLUTIONS?)\b",
     re.IGNORECASE,
 )
 _PAPER_METADATA = re.compile(
@@ -150,6 +152,8 @@ class ParsedQuestion:
     assessment_type: str | None = None
     source_label_inferred: bool = False
     source_extraction_partial: bool = False
+    source_visual_required: bool = False
+    source_box: tuple[float, float, float, float] | None = None
 
 
 @dataclass(frozen=True)
@@ -224,6 +228,14 @@ def _has_solution_page_heading(page_text: str) -> bool:
     # Some packets repeat the numbered scrutiny checklist before the heading in
     # extraction order. Multiple distinctive statements identify the form.
     first_block = " ".join(lines[:40])
+    if re.search(r"\brubrics?\s+points\b", first_block, re.I) and re.search(
+        r"timely submission|signature of hod|no handwritten data|scrutini[sz]er", first_block,re.I
+    ):
+        return True
+    if re.search(r"(?im)^\s*(?:solutions? with scheme|solutions? with marks split[- ]?up|scheme of solutions?)\b",page_text[:900]):
+        return True
+    if len(re.findall(r"(?im)^\s*(?:\d+[.)]?\s*)?solution\s*:",page_text)) >= 2:
+        return True
     if sum(bool(check.search(first_block)) for check in _SCRUTINY_CHECKS) >= 2:
         return True
     if (any(re.fullmatch(r"to be filled by the scrutinizer\s*:?", line, re.I) for line in lines[:40])
@@ -621,6 +633,7 @@ def parse_question_records(
     cie_title_page = ""
     ended_with_footer = False
     in_solution_pages = False
+    explicit_quiz = False
     awaiting_part_after_instructions = False
     decimal_quiz_labels = False
     waiting_for_option_number = False
@@ -636,7 +649,7 @@ def parse_question_records(
             anchored_agreement = current_marks is not None and set(see_table_marks) == {current_marks}
             current_marks = see_table_marks[0] if len(see_table_marks) == 1 or anchored_agreement else None
         if len(prompt) >= 4 and re.search(r"[A-Za-z]", prompt):
-            kind = "quiz" if current_part == "A" and part_a_is_quiz else "main"
+            kind = "quiz" if explicit_quiz or (current_part == "A" and part_a_is_quiz) else "main"
             records.append(
                 ParsedQuestion(
                     prompt=prompt[:20_000],
@@ -693,6 +706,7 @@ def parse_question_records(
             if not repeated_paper_header:
                 flush_question()
                 current_part = None
+                explicit_quiz = False
                 last_major_number = None
                 awaiting_part_after_instructions = False
                 decimal_quiz_labels = False
@@ -746,6 +760,19 @@ def parse_question_records(
                 if table_marks is not None and question_assessment == "see" and question_page == current_page:
                     see_table_marks.append(table_marks)
                 continue
+            if page_number in plain_pages:
+                line = normalize_ocr_row(line)
+            if _TABLE_FOOTER.match(line):
+                flush_question()
+                ended_with_footer = True
+                break
+            if re.fullmatch(r"(?:improvement\s+)?(?:quiz|test)(?:\s*[-–:]?\s*(?:i{1,3}|[123]))?",line,re.I):
+                flush_question()
+                explicit_quiz = "quiz" in line.lower()
+                current_part = None
+                last_major_number = None
+                awaiting_part_after_instructions = False
+                continue
             if stop := _QUESTION_AREA_STOP.match(line):
                 ended_with_footer = bool(stop.group("footer"))
                 flush_question()
@@ -763,6 +790,7 @@ def parse_question_records(
                     continue
                 flush_question()
                 label_index = None
+                explicit_quiz = bool(re.search(r"\bquiz\b", line, re.I))
                 current_part = part
                 # A standalone `a` through `h` is only meaningful after a
                 # major number in this same printed section. Do not carry a
@@ -882,8 +910,8 @@ def parse_question_records(
     flush_question()
 
     if records:
-        return records[:1000]
-    return _parse_paragraph_fallback(question_pages, part_a_is_quiz=part_a_is_quiz)
+        return review_rows(records)[:1000]
+    return review_rows(_parse_paragraph_fallback(question_pages, part_a_is_quiz=part_a_is_quiz))
 
 
 def _parse_paragraph_fallback(
@@ -901,7 +929,8 @@ def _parse_paragraph_fallback(
         lines = [
             re.sub(r"\s+", " ", line).strip()
             for line in paragraph.splitlines()
-            if line.strip() and not _PAPER_METADATA.match(line) and not _ASSESSMENT_PAGE_DECORATION.match(line)
+            if line.strip() and not _NUMBERED_ADMIN_INSTRUCTION.match(line)
+            and not _PAPER_METADATA.match(line) and not _ASSESSMENT_PAGE_DECORATION.match(line)
         ]
         if not lines:
             continue
